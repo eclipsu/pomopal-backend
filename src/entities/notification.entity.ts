@@ -21,7 +21,9 @@ export type NotificationType =
   | 'focus_milestone'
   | 'weekly_rank'
   | 'rank_passed'
-  | 'global_top';
+  | 'global_top'
+  | 'focus_insights'
+  | 'winback';
 
 /** All types shown in admin template filters / create form. */
 export const NOTIFICATION_TYPE_VALUES = [
@@ -37,6 +39,8 @@ export const NOTIFICATION_TYPE_VALUES = [
   'weekly_rank',
   'rank_passed',
   'global_top',
+  'focus_insights',
+  'winback',
 ] as const satisfies readonly NotificationType[];
 
 @Entity('notifications')

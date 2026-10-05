@@ -1,3 +1,4 @@
+import { EmailEngagementService } from 'src/engagement/email-engagement.service';
 import {
   BadRequestException,
   Injectable,
@@ -33,6 +34,7 @@ export class SessionsService {
     private readonly notificationsService: NotificationsService,
     private readonly notificationStats: NotificationStatsService,
     private readonly leaderboardService: LeaderboardService,
+    private readonly engagement: EmailEngagementService,
   ) {}
 
   findAll() {
@@ -63,6 +65,8 @@ export class SessionsService {
       normalizeTimezone(user.time_zone),
     );
     await this.streakService.update(user, date);
+    // Long-lived tabs never cold-open; a pomodoro start is still a response.
+    void this.engagement.recordActivity(userId);
     return await this.sessionRepo.save(session);
   }
 

@@ -16,6 +16,7 @@ import { User } from '../entities/user.entity';
 import { NotificationStatsService } from './notification-stats.service';
 import { NotificationQueueService } from './notification-queue.service';
 import { LeaderboardService } from '../leaderboard/leaderboard.service';
+import { EmailEngagementService } from '../engagement/email-engagement.service';
 
 describe('NotificationsService', () => {
   let service: NotificationsService;
@@ -83,8 +84,15 @@ describe('NotificationsService', () => {
     getGlobalWeekLeaderboard: jest.fn().mockResolvedValue([]),
   };
 
+  const engagement = {
+    gateRetention: jest.fn().mockResolvedValue({ ok: true }),
+    recordRetentionEmail: jest.fn(),
+    recordWinback: jest.fn(),
+  };
+
   beforeEach(async () => {
     jest.clearAllMocks();
+    engagement.gateRetention.mockResolvedValue({ ok: true });
     dailyStatRepo.find.mockResolvedValue([]);
     queue.enqueuePomodoroCompleted.mockRejectedValue(new Error('no queue'));
     queue.enqueueSendEmail.mockRejectedValue(new Error('no queue'));
@@ -113,6 +121,7 @@ describe('NotificationsService', () => {
         { provide: NotificationStatsService, useValue: stats },
         { provide: NotificationQueueService, useValue: queue },
         { provide: LeaderboardService, useValue: leaderboard },
+        { provide: EmailEngagementService, useValue: engagement },
       ],
     }).compile();
 
@@ -280,5 +289,85 @@ describe('NotificationsService', () => {
 
     expect(notificationRepo.save).not.toHaveBeenCalled();
     expect(mailService.sendAnnouncement).not.toHaveBeenCalled();
+  });
+
+  describe('engagement gate', () => {
+    const allPrefs = {
+      user_id: 'user-1',
+      streak_updates: true,
+      streak_nudges: true,
+      inactive_reminders: true,
+      goal_updates: true,
+      league_updates: true,
+    };
+
+    beforeEach(() => {
+      templatePicker.pickTemplate.mockResolvedValue(null);
+      templatePicker.hasActiveTemplates.mockResolvedValue(false);
+      prefsRepo.findOneBy.mockResolvedValue(allPrefs);
+      notificationRepo.findOne.mockResolvedValue(null);
+      notificationRepo.save.mockImplementation(async (row) => ({
+        ...row,
+        id: 'n-1',
+      }));
+    });
+
+    it('skips retention notifications (in-app and email) when gated', async () => {
+      engagement.gateRetention.mockResolvedValue({
+        ok: false,
+        reason: 'suppressed',
+      });
+
+      await service.notifyDailyNudge('user-1', '2026-06-01', 'a@b.com');
+
+      expect(notificationRepo.save).not.toHaveBeenCalled();
+      expect(mailService.sendAnnouncement).not.toHaveBeenCalled();
+      expect(engagement.recordRetentionEmail).not.toHaveBeenCalled();
+    });
+
+    it('records tracked retention emails after sending', async () => {
+      await service.notifyComeback('user-1', 4, 'a@b.com');
+
+      expect(mailService.sendAnnouncement).toHaveBeenCalledTimes(1);
+      expect(engagement.recordRetentionEmail).toHaveBeenCalledWith('user-1');
+    });
+
+    it('marks the 11pm streak email as urgent', async () => {
+      await service.notifyStreakAtRisk(
+        'user-1',
+        5,
+        '2026-06-01',
+        'a@b.com',
+        true,
+      );
+
+      expect(engagement.gateRetention).toHaveBeenCalledWith('user-1', true);
+    });
+
+    it('does not gate or track activity-triggered milestones', async () => {
+      await service.notifyFocusMilestone('user-1', 500, 'a@b.com');
+
+      expect(engagement.gateRetention).not.toHaveBeenCalled();
+      expect(engagement.recordRetentionEmail).not.toHaveBeenCalled();
+    });
+
+    it('sends win-back without the retention gate and advances the ladder', async () => {
+      await service.notifyWinback({
+        userId: 'user-1',
+        email: 'a@b.com',
+        day: 15,
+        cycle: '2026-06-01',
+      });
+
+      expect(engagement.gateRetention).not.toHaveBeenCalled();
+      expect(notificationRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'winback',
+          title: 'fine.',
+          dedupe_key: 'winback:user-1:2026-06-01:15',
+        }),
+      );
+      expect(engagement.recordWinback).toHaveBeenCalledWith('user-1');
+    });
   });
 });

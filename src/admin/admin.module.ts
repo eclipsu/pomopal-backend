@@ -16,6 +16,7 @@ import { UserModule } from '../user/user.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { StreaksModule } from '../streaks/streaks.module';
 import { StorageModule } from '../storage/storage.module';
+import { EngagementModule } from '../engagement/engagement.module';
 
 @Module({
   imports: [
@@ -30,6 +31,7 @@ import { StorageModule } from '../storage/storage.module';
     NotificationsModule,
     StreaksModule,
     StorageModule,
+    EngagementModule,
   ],
   controllers: [
     AdminNotificationTemplatesController,

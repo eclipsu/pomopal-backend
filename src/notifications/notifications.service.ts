@@ -17,6 +17,7 @@ import {
   dailyNudgeCopy,
   dedupeKey,
   focusCompleteCopy,
+  focusInsightsCopy,
   focusMilestoneCopy,
   globalTopCopy,
   rankPassedCopy,
@@ -24,6 +25,7 @@ import {
   streakMilestoneCopy,
   streakUpdateCopy,
   weeklyRankCopy,
+  winbackCopy,
 } from './notification-copy';
 import { MailService } from '../mail/mail.service';
 import { TemplatePickerService } from './template-picker.service';
@@ -42,7 +44,8 @@ import {
 } from '../mail/leaderboard-email';
 import { todayInTz } from '../common/time';
 import { greetingName } from '../common/greeting-name';
-import { policyFor } from './notification-policy';
+import { policyFor, TRACKED_RETENTION_TYPES } from './notification-policy';
+import { EmailEngagementService } from '../engagement/email-engagement.service';
 import {
   crossedMilestone,
   goalCrossed,
@@ -55,6 +58,7 @@ import { NotificationQueueService } from './notification-queue.service';
 import { LeaderboardService } from '../leaderboard/leaderboard.service';
 import type { PomodoroCompletedJob } from './notification-jobs.types';
 import type { PrefKey } from './notification-policy';
+import type { FocusInsights } from './focus-insights';
 
 interface CreateParams {
   userId: string;
@@ -98,6 +102,7 @@ export class NotificationsService {
     private readonly stats: NotificationStatsService,
     private readonly queue: NotificationQueueService,
     private readonly leaderboard: LeaderboardService,
+    private readonly engagement: EmailEngagementService,
   ) {}
 
   private prefsAllows(
@@ -464,6 +469,46 @@ export class NotificationsService {
     });
   }
 
+  async notifyFocusInsights(
+    userId: string,
+    today: string,
+    insights: FocusInsights,
+    email?: string,
+  ): Promise<void> {
+    await this.notifyWithTemplate({
+      userId,
+      type: 'focus_insights',
+      context: { today, ...insights },
+      dedupeKey: dedupeKey('focus_insights', userId, today),
+      fallback: () => focusInsightsCopy(insights),
+      fallbackImage: IMAGES.super,
+      email,
+    });
+  }
+
+  /** Suppressed-user ladder (day 3 → 30). Bypasses retention caps by design. */
+  async notifyWinback(params: {
+    userId: string;
+    email: string;
+    day: number;
+    cycle: string;
+    extraContext?: Record<string, unknown>;
+  }): Promise<void> {
+    const { userId, email, day, cycle } = params;
+    const created = await this.notifyWithTemplate({
+      userId,
+      type: 'winback',
+      context: { winbackDay: day, ...params.extraContext },
+      dedupeKey: dedupeKey('winback', userId, `${cycle}:${day}`),
+      fallback: () => winbackCopy(day),
+      fallbackImage: IMAGES.sad,
+      email,
+    });
+    // Advance even if mail failed so a broken SMTP can't stall the ladder
+    // on one step forever; the in-app row still landed.
+    if (created) await this.engagement.recordWinback(userId);
+  }
+
   async notifyStreakUpdate(
     userId: string,
     currentStreak: number,
@@ -516,6 +561,7 @@ export class NotificationsService {
       fallbackImage: IMAGES.mad,
       email,
       prefKey: 'streak_nudges',
+      urgent: isLastChance,
     });
   }
   async notifyDailyNudge(
@@ -726,6 +772,7 @@ export class NotificationsService {
         return IMAGES.yay;
       case 'daily_nudge':
       case 'comeback':
+      case 'winback':
         return IMAGES.sad;
       default:
         return IMAGES.super;
@@ -775,6 +822,23 @@ export class NotificationsService {
         return rankPassedCopy({ otherName, direction, minutes });
       case 'global_top':
         return globalTopCopy(rank ?? 1);
+      case 'winback':
+        return winbackCopy(Number(context.winbackDay ?? 3));
+      case 'focus_insights':
+        return focusInsightsCopy({
+          bestWindow: String(context.bestWindow ?? '9–11am'),
+          bestWindowRate: Number(context.bestWindowRate ?? 82),
+          windowIsClear: context.windowIsClear !== false,
+          completionRate: Number(context.completionRate ?? 53),
+          currentLength: Number(context.currentLength ?? 50),
+          recommendedLength: Number(context.recommendedLength ?? 35),
+          lengthAdvice:
+            context.lengthAdvice === 'longer' || context.lengthAdvice === 'keep'
+              ? context.lengthAdvice
+              : 'shorter',
+          quitMinute:
+            context.quitMinute == null ? 38 : Number(context.quitMinute),
+        });
       default:
         return { title: 'Test notification', body: 'This is a test from admin.' };
     }
@@ -790,10 +854,26 @@ export class NotificationsService {
     email?: string;
     /** Override preference gate (e.g. at-risk copy using streak_update templates). */
     prefKey?: PrefKey;
+    /** Streak dies tonight: shorter spacing, ignores the weekly cap. */
+    urgent?: boolean;
   }): Promise<Notification | null> {
     const policy = policyFor(params.type);
     const prefs = await this.ensurePreferences(params.userId);
     if (!this.prefsAllows(prefs, params.prefKey ?? policy.pref)) return null;
+
+    const tracked = TRACKED_RETENTION_TYPES.has(params.type);
+    if (tracked) {
+      const gate = await this.engagement.gateRetention(
+        params.userId,
+        params.urgent,
+      );
+      if (!gate.ok) {
+        this.logger.debug(
+          `Skipped ${params.type} for ${params.userId}: ${gate.reason}`,
+        );
+        return null;
+      }
+    }
 
     const context = await this.withGreetingContext(
       params.userId,
@@ -842,14 +922,23 @@ export class NotificationsService {
     });
 
     if (created && params.email && policy.email) {
-      await this.sendNudgeEmail(params.email, title, body, imageUrl, {
-        type: params.type,
-        userId: params.userId,
-        todayYmd:
-          typeof context.today === 'string' ? context.today : undefined,
-        showProgress,
-        showLeaderboard,
-      });
+      const sent = await this.sendNudgeEmail(
+        params.email,
+        title,
+        body,
+        imageUrl,
+        {
+          type: params.type,
+          userId: params.userId,
+          todayYmd:
+            typeof context.today === 'string' ? context.today : undefined,
+          showProgress,
+          showLeaderboard,
+        },
+      );
+      if (sent && tracked) {
+        await this.engagement.recordRetentionEmail(params.userId);
+      }
     }
 
     return created;
@@ -963,6 +1052,9 @@ export class NotificationsService {
     }
     if (type === 'announcement') {
       return 'Thanks for being part of pomopal.';
+    }
+    if (type === 'focus_insights') {
+      return 'Based on your last 4 weeks of pomodoros.';
     }
     return 'Save your streak with a pomodoro!';
   }
@@ -1119,12 +1211,12 @@ export class NotificationsService {
       showProgress?: boolean;
       showLeaderboard?: boolean;
     },
-  ): Promise<void> {
+  ): Promise<boolean> {
     if (!this.mailService.isConfigured()) {
       this.logger.error(
         `SMTP not configured; skipped email to ${to}. Missing: ${this.mailService.missingConfigKeys().join(', ')}`,
       );
-      return;
+      return false;
     }
 
     // Send inline. The notif-email BullMQ worker was a footgun: enqueue could
@@ -1137,7 +1229,7 @@ export class NotificationsService {
       imageSource,
       meta,
     );
-    if (sent) return;
+    if (sent) return true;
 
     try {
       const enriched = await this.enrichEmailMeta(meta);
@@ -1152,10 +1244,12 @@ export class NotificationsService {
       this.logger.warn(
         `Inline email failed for ${to}; enqueued to notif-email as fallback`,
       );
+      return true;
     } catch (err) {
       this.logger.error(
         `Email inline + queue both failed for ${to}: ${err instanceof Error ? err.message : err}`,
       );
+      return false;
     }
   }
 

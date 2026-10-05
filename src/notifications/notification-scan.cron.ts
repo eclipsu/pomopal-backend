@@ -3,7 +3,8 @@ import { Cron } from '@nestjs/schedule';
 import { NotificationScheduleRunner } from './notification-schedule.runner';
 
 /**
- * Nest cron drives the hourly retention scan.
+ * Nest cron drives the retention scan every 10 minutes (SCAN_EVERY_MINUTES);
+ * per-user random send slots live in send-slots.ts.
  * BullMQ upsertJobScheduler previously registered scan-hour but stopped
  * advancing (next run stuck in the past) — zero real notifs for days.
  */
@@ -13,16 +14,16 @@ export class NotificationScanCron {
 
   constructor(private readonly runner: NotificationScheduleRunner) {}
 
-  @Cron('0 * * * *')
-  async handleHourlyScan(): Promise<void> {
+  @Cron('*/10 * * * *')
+  async handleScan(): Promise<void> {
     if (process.env.NOTIFICATION_WORKERS_ENABLED === 'false') {
       this.logger.warn('scan-hour skipped (NOTIFICATION_WORKERS_ENABLED=false)');
       return;
     }
     try {
-      const result = await this.runner.scanHour();
-      this.logger.log(
-        `Nest cron scan-hour finished users=${result.users} withChecks=${result.enqueued}`,
+      const result = await this.runner.scanTick();
+      this.logger.debug(
+        `Nest cron scan finished users=${result.users} withChecks=${result.enqueued}`,
       );
     } catch (err) {
       this.logger.error(

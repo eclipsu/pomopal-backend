@@ -5,6 +5,7 @@ import { JwtService, JwtSignOptions } from '@nestjs/jwt';
 import { AuthJwtPayload } from './types/auth-jwtPayload';
 import { ConfigService } from '@nestjs/config';
 import { CreateUserDto } from 'src/user/dto/create-user.dto';
+import { EmailEngagementService } from 'src/engagement/email-engagement.service';
 
 @Injectable()
 export class AuthService {
@@ -12,6 +13,7 @@ export class AuthService {
     private readonly userService: UserService,
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
+    private readonly engagement: EmailEngagementService,
   ) {}
 
   async validateUser(email: string, password: string) {
@@ -40,6 +42,9 @@ export class AuthService {
     };
 
     const refreshToken = this.jwtService.sign(payload, refreshOptions);
+
+    // Login, refresh and Google callback all land here.
+    void this.engagement.recordActivity(userId);
 
     return { id: userId, token, refreshToken };
   }
@@ -83,6 +88,9 @@ export class AuthService {
     if (!userId) {
       throw new UnauthorizedException('Not authenticated');
     }
+
+    // Cold open with a still-valid access cookie never hits login().
+    if (!issuedAccess) void this.engagement.recordActivity(userId);
 
     const profile = await this.userService.findOne(userId);
     return {

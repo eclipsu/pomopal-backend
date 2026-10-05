@@ -15,11 +15,13 @@ import { GoogleStrategy } from './strategies/google.strategy';
 import type { JwtModuleOptions } from '@nestjs/jwt';
 import type { StringValue } from 'ms';
 import { UserModule } from 'src/user/user.module';
+import { EngagementModule } from 'src/engagement/engagement.module';
 
 @Module({
   imports: [
     TypeOrmModule.forFeature([User]),
     forwardRef(() => UserModule),
+    EngagementModule,
 
     PassportModule.register({ defaultStrategy: 'jwt' }),
 

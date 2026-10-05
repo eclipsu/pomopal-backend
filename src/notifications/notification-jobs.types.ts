@@ -11,6 +11,9 @@ export type EvaluateUserJob = {
     | 'streak_update'
     | 'daily_nudge'
     | 'weekly_rank'
+    | 'focus_insights'
+    | 'streak_last_call'
+    | 'winback'
   >;
 };
 

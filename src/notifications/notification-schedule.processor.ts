@@ -22,7 +22,7 @@ export class NotificationScheduleProcessor extends WorkerHost {
   async process(job: Job): Promise<void> {
     if (job.name === JOB_SCAN_HOUR) {
       this.logger.log('scan-hour job received via queue');
-      await this.runner.scanHour();
+      await this.runner.scanTick();
       return;
     }
     if (job.name === JOB_EVALUATE_USER) {

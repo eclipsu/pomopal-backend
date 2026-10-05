@@ -56,6 +56,10 @@ export class User {
   @Column({ type: 'int', nullable: true })
   all_time_focus_minutes?: number | null;
 
+  /** App open / login / pomodoro start — drives email engagement. */
+  @Column({ type: 'timestamptz', nullable: true })
+  last_active_at?: Date | null;
+
   @OneToMany(() => Session, (s) => s.user)
   sessions!: Session[];
 

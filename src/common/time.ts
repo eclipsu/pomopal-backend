@@ -52,6 +52,13 @@ export function localHourInTz(tz: string): number {
   return Number(format(toZonedTime(new Date(), zone), 'H', { timeZone: zone }));
 }
 
+/** Minutes since local midnight (0–1439) in the user's timezone. */
+export function localMinuteOfDayInTz(tz: string): number {
+  const zone = normalizeTimezone(tz);
+  const zoned = toZonedTime(new Date(), zone);
+  return zoned.getHours() * 60 + zoned.getMinutes();
+}
+
 /** Current weekday in the user's timezone: 0 = Sunday … 6 = Saturday. */
 export function localWeekdayInTz(tz: string): number {
   return toZonedTime(new Date(), normalizeTimezone(tz)).getDay();

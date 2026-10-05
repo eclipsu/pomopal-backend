@@ -41,5 +41,15 @@ export function isTemplateEligible(
     return false;
   }
 
+  // Win-back stage: 3 | 6 | 9 | 15 | 30
+  const winbackDay = num('requiresWinbackDay');
+  if (winbackDay !== undefined && ctx.winbackDay !== winbackDay) return false;
+
+  // Focus insights: 'longer' | 'shorter' | 'keep'
+  const lengthAdvice = rules.requiresLengthAdvice;
+  if (typeof lengthAdvice === 'string' && ctx.lengthAdvice !== lengthAdvice) {
+    return false;
+  }
+
   return true;
 }

@@ -29,7 +29,24 @@ export const NOTIFICATION_POLICY: Record<NotificationType, NotificationPolicy> =
     weekly_rank: { pref: 'league_updates', email: true },
     rank_passed: { pref: 'league_updates', email: false },
     global_top: { pref: 'league_updates', email: true },
+    focus_insights: { pref: 'goal_updates', email: true },
+    winback: { pref: 'inactive_reminders', email: true },
   };
+
+/**
+ * Scheduled emails sent while the user is away. These count toward the
+ * engagement caps and the "did they come back within 4h" tracking.
+ * Activity-triggered emails (milestones, top 5) aren't tracked — the user
+ * was just active.
+ */
+export const TRACKED_RETENTION_TYPES = new Set<NotificationType>([
+  'streak_update',
+  'streak_at_risk',
+  'daily_nudge',
+  'comeback',
+  'weekly_rank',
+  'focus_insights',
+]);
 
 export function policyFor(type: NotificationType): NotificationPolicy {
   return NOTIFICATION_POLICY[type];

@@ -21,6 +21,7 @@ import { ReviveStreakDto } from './dto/revive-streak.dto';
 import { BroadcastAnnouncementDto } from './dto/announcement.dto';
 import { PreviewNotificationDto } from './dto/preview-notification.dto';
 import { greetingName } from '../common/greeting-name';
+import { EmailEngagementService } from '../engagement/email-engagement.service';
 
 const BATCH_SIZE = 200;
 const EMAIL_DELAY_MS = 100;
@@ -42,6 +43,7 @@ export class AdminService {
     private readonly streaks: StreaksService,
     private readonly templatePicker: TemplatePickerService,
     private readonly storage: StorageService,
+    private readonly engagement: EmailEngagementService,
   ) {}
 
   async listUsers(search?: string, limit = 50) {
@@ -77,7 +79,7 @@ export class AdminService {
 
   /** Manually trigger the hourly retention scan (same as Nest cron). */
   async runNotificationScan() {
-    return this.scheduleRunner.scanHour();
+    return this.scheduleRunner.scanTick();
   }
 
   async testSend(dto: TestSendNotificationDto) {
@@ -240,7 +242,12 @@ export class AdminService {
       skipped += batch.length - toNotify.length;
 
       if (dto.sendEmail !== false) {
+        // In-app still lands; people who went quiet don't get the email.
+        const gone = await this.engagement.goneUserIds(
+          toNotify.map((u) => u.id),
+        );
         for (const user of toNotify) {
+          if (gone.has(user.id)) continue;
           const content = renderedByUser.get(user.id)!;
           try {
             await this.notifications.sendAdminEmail({

@@ -8,6 +8,7 @@ import { StreaksModule } from 'src/streaks/streaks.module';
 import { NotificationsModule } from 'src/notifications/notifications.module';
 import { LeaderboardModule } from 'src/leaderboard/leaderboard.module';
 import { User } from 'src/entities/user.entity';
+import { EngagementModule } from 'src/engagement/engagement.module';
 
 @Module({
   imports: [
@@ -17,6 +18,7 @@ import { User } from 'src/entities/user.entity';
     StreaksModule,
     NotificationsModule,
     LeaderboardModule,
+    EngagementModule,
   ],
   controllers: [SessionsController],
   providers: [SessionsService],

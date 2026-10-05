@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { MoreThanOrEqual, Repository } from 'typeorm';
 import { Streak } from '../entities/streak.entity';
 import { Session, SessionType } from '../entities/sessions.entity';
 import { DailyStat } from '../entities/daily-stat.entity';
@@ -11,6 +11,7 @@ import { LeaderboardService } from '../leaderboard/leaderboard.service';
 import {
   daysBetweenYmd,
   localHourInTz,
+  localMinuteOfDayInTz,
   localWeekdayInTz,
   normalizeTimezone,
   streakDateToYmd,
@@ -18,20 +19,48 @@ import {
 } from '../common/time';
 import { STREAK_GRACE_DAYS } from '../streaks/streak.constants';
 import type { EvaluateUserJob } from './notification-jobs.types';
+import { computeFocusInsights, INSIGHTS_LOOKBACK_DAYS } from './focus-insights';
+import {
+  isSlotOpen,
+  nudgeWindow,
+  SEND_WINDOWS,
+  SendWindow,
+} from './send-slots';
+import { EmailEngagementService } from '../engagement/email-engagement.service';
 
 const MIN_SESSIONS_FOR_NUDGE = 5;
 const COMEBACK_DAYS = STREAK_GRACE_DAYS + 1;
-const STREAK_NUDGE_HOURS = new Set([21, 23]);
-const COMEBACK_HOUR = 10;
-const STREAK_UPDATE_HOUR = 10;
-const WEEKLY_RANK_HOUR = 10;
+const DEFAULT_FOCUS_HOUR = 17;
 const SUNDAY = 0;
 const MONDAY = 1;
+const WEDNESDAY = 3;
+
+type Check = EvaluateUserJob['checks'][number];
+
+/**
+ * Order matters when two slots open on the same tick: the engagement gate
+ * lets only one email through, so the more important check goes first.
+ */
+const CHECK_PRIORITY: Check[] = [
+  'streak_last_call',
+  'streak_at_risk',
+  'streak_update',
+  'weekly_rank',
+  'focus_insights',
+  'daily_nudge',
+  'comeback',
+  'winback',
+];
 
 @Injectable()
 export class NotificationScheduleRunner {
   private readonly logger = new Logger(NotificationScheduleRunner.name);
   private scanInFlight = false;
+  /** userId → preferred hour, recomputed once per local day. */
+  private readonly preferredHourCache = new Map<
+    string,
+    { day: string; hour: number | null }
+  >();
 
   constructor(
     @InjectRepository(Streak)
@@ -45,15 +74,17 @@ export class NotificationScheduleRunner {
     private readonly notifications: NotificationsService,
     private readonly stats: NotificationStatsService,
     private readonly leaderboard: LeaderboardService,
+    private readonly engagement: EmailEngagementService,
   ) {}
 
   /**
-   * Hourly retention sweep. Runs checks in-process (no BullMQ scheduler).
-   * The old upsertJobScheduler path got stuck and stopped firing.
+   * Retention sweep, every SCAN_EVERY_MINUTES. Each check fires at a
+   * per-user, per-day random minute inside its window (see send-slots.ts);
+   * the engagement gate then decides whether an email may actually go out.
    */
-  async scanHour(): Promise<{ users: number; enqueued: number }> {
+  async scanTick(): Promise<{ users: number; enqueued: number }> {
     if (this.scanInFlight) {
-      this.logger.warn('scan-hour already running; skipping overlap');
+      this.logger.warn('scan already running; skipping overlap');
       return { users: 0, enqueued: 0 };
     }
     this.scanInFlight = true;
@@ -61,34 +92,18 @@ export class NotificationScheduleRunner {
       const users = await this.userRepo.find({
         select: ['id', 'email', 'time_zone'],
       });
-      this.logger.log(`scan-hour: evaluating ${users.length} users`);
       let enqueued = 0;
 
       for (const user of users) {
         const tz = normalizeTimezone(user.time_zone);
-        const hour = localHourInTz(tz);
         const today = todayInTz(tz);
-        const weekday = localWeekdayInTz(tz);
-        const checks: EvaluateUserJob['checks'] = [];
-
-        if (STREAK_NUDGE_HOURS.has(hour)) {
-          checks.push('streak_at_risk');
-        }
-        if (hour === COMEBACK_HOUR) {
-          checks.push('comeback');
-        }
-        if (hour === STREAK_UPDATE_HOUR && weekday === SUNDAY) {
-          checks.push('streak_update');
-        }
-        if (hour === WEEKLY_RANK_HOUR && weekday === MONDAY) {
-          checks.push('weekly_rank');
-        }
-
-        const preferred = await this.preferredFocusHour(user.id, tz);
-        if (hour === (preferred ?? 17)) {
-          checks.push('daily_nudge');
-        }
-
+        const checks = await this.dueChecks(
+          user.id,
+          tz,
+          today,
+          localMinuteOfDayInTz(tz),
+          localWeekdayInTz(tz),
+        );
         if (checks.length === 0) continue;
 
         try {
@@ -98,7 +113,7 @@ export class NotificationScheduleRunner {
             email: user.email,
             tz,
             today,
-            hour,
+            hour: localHourInTz(tz),
             checks,
           });
           enqueued += 1;
@@ -109,13 +124,65 @@ export class NotificationScheduleRunner {
         }
       }
 
-      this.logger.log(
-        `scan-hour done: ${enqueued}/${users.length} users had checks`,
-      );
+      if (enqueued > 0) {
+        this.logger.log(`scan done: ${enqueued}/${users.length} users had checks`);
+      }
       return { users: users.length, enqueued };
     } finally {
       this.scanInFlight = false;
     }
+  }
+
+  private async dueChecks(
+    userId: string,
+    tz: string,
+    today: string,
+    nowMinute: number,
+    weekday: number,
+  ): Promise<Check[]> {
+    const open = (check: Check, window: SendWindow) =>
+      isSlotOpen(nowMinute, userId, check, today, window);
+    const due = new Set<Check>();
+
+    if (open('streak_at_risk', SEND_WINDOWS.streak_at_risk)) {
+      due.add('streak_at_risk');
+    }
+    if (open('streak_last_call', SEND_WINDOWS.streak_last_call)) {
+      due.add('streak_last_call');
+    }
+    if (open('comeback', SEND_WINDOWS.comeback)) due.add('comeback');
+    if (open('winback', SEND_WINDOWS.winback)) due.add('winback');
+    if (weekday === SUNDAY && open('streak_update', SEND_WINDOWS.streak_update)) {
+      due.add('streak_update');
+    }
+    if (weekday === MONDAY && open('weekly_rank', SEND_WINDOWS.weekly_rank)) {
+      due.add('weekly_rank');
+    }
+    if (
+      weekday === WEDNESDAY &&
+      open('focus_insights', SEND_WINDOWS.focus_insights)
+    ) {
+      due.add('focus_insights');
+    }
+
+    const preferred = await this.cachedPreferredHour(userId, tz, today);
+    if (open('daily_nudge', nudgeWindow(preferred ?? DEFAULT_FOCUS_HOUR))) {
+      due.add('daily_nudge');
+    }
+
+    return CHECK_PRIORITY.filter((c) => due.has(c));
+  }
+
+  private async cachedPreferredHour(
+    userId: string,
+    tz: string,
+    today: string,
+  ): Promise<number | null> {
+    const hit = this.preferredHourCache.get(userId);
+    if (hit?.day === today) return hit.hour;
+    const hour = await this.preferredFocusHour(userId, tz);
+    this.preferredHourCache.set(userId, { day: today, hour });
+    return hour;
   }
 
   async evaluateUser(job: EvaluateUserJob): Promise<void> {
@@ -123,7 +190,10 @@ export class NotificationScheduleRunner {
       try {
         switch (check) {
           case 'streak_at_risk':
-            await this.maybeStreakAtRisk(job);
+            await this.maybeStreakAtRisk(job, false);
+            break;
+          case 'streak_last_call':
+            await this.maybeStreakAtRisk(job, true);
             break;
           case 'comeback':
             await this.maybeComeback(job);
@@ -136,6 +206,12 @@ export class NotificationScheduleRunner {
             break;
           case 'weekly_rank':
             await this.maybeWeeklyRank(job);
+            break;
+          case 'focus_insights':
+            await this.maybeFocusInsights(job);
+            break;
+          case 'winback':
+            await this.maybeWinback(job);
             break;
         }
       } catch (err) {
@@ -185,7 +261,15 @@ export class NotificationScheduleRunner {
     );
   }
 
-  private async maybeStreakAtRisk(job: EvaluateUserJob): Promise<void> {
+  /**
+   * Grace day 1 (no focus yet today) → evening nudge.
+   * Last grace day (missed yesterday) → one "ends at midnight" email instead,
+   * so the two never stack on the same evening.
+   */
+  private async maybeStreakAtRisk(
+    job: EvaluateUserJob,
+    lastCall: boolean,
+  ): Promise<void> {
     const streak = await this.streakRepo.findOne({
       where: { user: { id: job.userId } },
     });
@@ -203,7 +287,8 @@ export class NotificationScheduleRunner {
     if (stat && stat.session_count > 0) return;
 
     const graceDaysRemaining = STREAK_GRACE_DAYS - gap;
-    const isLastChance = graceDaysRemaining === 0 && job.hour === 23;
+    const isLastChance = graceDaysRemaining === 0;
+    if (isLastChance !== lastCall) return;
     await this.notifications.notifyStreakAtRisk(
       job.userId,
       streak.current_streak,
@@ -292,6 +377,58 @@ export class NotificationScheduleRunner {
       weekMinutes,
       weekSessions,
       rank,
+    });
+  }
+
+  private async maybeFocusInsights(job: EvaluateUserJob): Promise<void> {
+    const since = new Date(
+      Date.now() - INSIGHTS_LOOKBACK_DAYS * 24 * 60 * 60 * 1000,
+    );
+    const sessions = await this.sessionRepo.find({
+      where: {
+        user: { id: job.userId },
+        type: SessionType.POMODORO,
+        started_at: MoreThanOrEqual(since),
+      },
+      select: [
+        'id',
+        'started_at',
+        'planned_duration_minutes',
+        'actual_duration_minutes',
+        'completed',
+      ],
+    });
+
+    const insights = computeFocusInsights(
+      sessions
+        .filter((s) => s.started_at)
+        .map((s) => ({
+          startedAt: s.started_at,
+          plannedMinutes: s.planned_duration_minutes,
+          actualMinutes: s.actual_duration_minutes ?? null,
+          completed: s.completed,
+        })),
+      job.tz,
+    );
+    if (!insights) return;
+
+    await this.notifications.notifyFocusInsights(
+      job.userId,
+      job.today,
+      insights,
+      job.email,
+    );
+  }
+
+  private async maybeWinback(job: EvaluateUserJob): Promise<void> {
+    const due = await this.engagement.dueWinback(job.userId);
+    if (!due) return;
+    await this.notifications.notifyWinback({
+      userId: job.userId,
+      email: job.email,
+      day: due.day,
+      cycle: due.cycle,
+      extraContext: { today: job.today },
     });
   }
 }

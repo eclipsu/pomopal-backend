@@ -21,6 +21,7 @@ import { NotificationScheduleProcessor } from './notification-schedule.processor
 import { NotificationEventsProcessor } from './notification-events.processor';
 import { NotificationEmailProcessor } from './notification-email.processor';
 import { NotificationScanCron } from './notification-scan.cron';
+import { EngagementModule } from '../engagement/engagement.module';
 
 @Module({
   imports: [
@@ -37,6 +38,7 @@ import { NotificationScanCron } from './notification-scan.cron';
     StreaksModule,
     QueueModule,
     LeaderboardModule,
+    EngagementModule,
   ],
   controllers: [NotificationsController],
   providers: [
