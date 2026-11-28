@@ -1,6 +1,5 @@
-/* eslint-disable @typescript-eslint/no-unsafe-member-access */
 /* eslint-disable @typescript-eslint/no-unnecessary-type-assertion */
-/* eslint-disable @typescript-eslint/no-unsafe-call */
+
 import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module';
@@ -15,10 +14,25 @@ async function bootstrap() {
 
   const expressApp = app.getHttpAdapter().getInstance() as {
     set: (key: string, value: unknown) => void;
-    use: (fn: (req: { url: string }, res: unknown, next: () => void) => void) => void;
+    use: (
+      fn: (req: { url: string }, res: unknown, next: () => void) => void,
+    ) => void;
   };
 
   expressApp.set('trust proxy', 1);
+
+  // API responses are per-user and change constantly: never let a browser or
+  // proxy keep a copy. With ETags, a body cut off mid-deploy got cached and
+  // then "revalidated" (304) forever. Routes that want caching (fonts,
+  // sounds) still set their own Cache-Control, which overrides this.
+  expressApp.set('etag', false);
+  expressApp.use((_req, res, next) => {
+    (res as unknown as { setHeader: (k: string, v: string) => void }).setHeader(
+      'Cache-Control',
+      'no-store',
+    );
+    next();
+  });
 
   // Normalize /socket.io/?… → /socket.io?… for clients that still send a trailing slash.
   expressApp.use((req, _res, next) => {
