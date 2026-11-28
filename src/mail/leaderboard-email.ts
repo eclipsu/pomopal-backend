@@ -1,4 +1,5 @@
 import { stripHtml } from './notification-card-email';
+import { emailBodyText, formatEmailBody } from './email-body';
 
 export type LeaderboardEmailRow = {
   rank: number;
@@ -25,8 +26,7 @@ export type LeaderboardEmailCard = {
   boardTitle?: string;
 };
 
-const SANS =
-  "-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif";
+const SANS = "-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif";
 
 function escapeHtml(text: string): string {
   return text
@@ -134,10 +134,9 @@ function buildBoardHtml(
 export function buildLeaderboardEmailHtml(card: LeaderboardEmailCard): string {
   const brand = escapeHtml(card.brandName ?? 'pomopal');
   const title = escapeHtml(stripHtml(card.title));
-  const bodyPlain = card.body ? stripHtml(card.body) : '';
-  const body = bodyPlain ? escapeHtml(bodyPlain).replace(/\n/g, '<br>') : '';
-  const footer =
-    card.footer ?? 'Climb the board with another pomodoro!';
+  // Keeps paragraphs, lists, bold and links; drops editor junk like <font>.
+  const body = formatEmailBody(card.body);
+  const footer = card.footer ?? 'Climb the board with another pomodoro!';
   const preheader =
     card.preheader ??
     `${stripHtml(card.title)} — ${stripPlain(footer)}`.slice(0, 100);
@@ -187,18 +186,21 @@ export function buildLeaderboardEmailHtml(card: LeaderboardEmailCard): string {
           ${imageBlock}
 
           <tr>
-            <td align="center" style="padding:0 12px 24px 12px;">
+            <td align="center" style="padding:0 12px 16px 12px;">
               <h1 style="margin:0;font-family:${SANS};font-size:28px;font-weight:800;
                          color:#3c3c3c;line-height:1.25;">
                 ${title}
               </h1>
-              ${
-                body
-                  ? `<p style="margin:12px 0 0;font-family:${SANS};font-size:16px;
-                               color:#777777;line-height:1.5;">${body}</p>`
-                  : ''
-              }
             </td>
+          </tr>
+          ${
+            body.html
+              ? `<tr>
+            <td ${body.structured ? 'align="left" style="padding:0 16px 28px 16px;text-align:left;"' : 'align="center" style="padding:0 16px 24px 16px;text-align:center;"'}>
+              ${body.html}
+            </td>`
+              : '<tr><td></td>'
+          }
           </tr>
 
           <tr>
@@ -241,7 +243,7 @@ export function buildLeaderboardEmailText(card: LeaderboardEmailCard): string {
     .join('\n');
   return [
     card.title,
-    card.body ?? '',
+    emailBodyText(card.body),
     '',
     card.boardTitle ?? "This week's leaderboard",
     board,

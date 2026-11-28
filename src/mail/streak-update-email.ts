@@ -1,4 +1,5 @@
 import { stripHtml } from './notification-card-email';
+import { emailBodyText, formatEmailBody } from './email-body';
 
 export type StreakWeekDay = {
   /** Short label e.g. Su, Mo */
@@ -33,8 +34,7 @@ function stripPlain(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
 }
 
-const SANS =
-  "-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif";
+const SANS = "-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif";
 
 function dayCircleHtml(day: StreakWeekDay): string {
   if (day.completed && day.isToday) {
@@ -96,10 +96,9 @@ export function buildStreakUpdateEmailHtml(card: StreakUpdateCard): string {
   const brand = escapeHtml(card.brandName ?? 'pomopal');
   const title = escapeHtml(stripHtml(card.title));
   // Rich-text templates often inject <font face="pomopalFont"> — strip to plain text.
-  const bodyPlain = card.body ? stripHtml(card.body) : '';
-  const body = bodyPlain ? escapeHtml(bodyPlain).replace(/\n/g, '<br>') : '';
-  const footer =
-    card.footer ?? 'Keep your streak alive with a pomodoro!';
+  // Keeps paragraphs, lists, bold and links; drops editor junk like <font>.
+  const body = formatEmailBody(card.body);
+  const footer = card.footer ?? 'Keep your streak alive with a pomodoro!';
   const preheader =
     card.preheader ??
     `${stripHtml(card.title)} — ${stripPlain(footer)}`.slice(0, 100);
@@ -148,18 +147,21 @@ export function buildStreakUpdateEmailHtml(card: StreakUpdateCard): string {
           ${imageBlock}
 
           <tr>
-            <td align="center" style="padding:0 12px 24px 12px;">
+            <td align="center" style="padding:0 12px 16px 12px;">
               <h1 style="margin:0;font-family:${SANS};font-size:28px;font-weight:800;
                          color:#3c3c3c;line-height:1.25;">
                 ${title}
               </h1>
-              ${
-                body
-                  ? `<p style="margin:12px 0 0;font-family:${SANS};font-size:16px;
-                               color:#777777;line-height:1.5;">${body}</p>`
-                  : ''
-              }
             </td>
+          </tr>
+          ${
+            body.html
+              ? `<tr>
+            <td ${body.structured ? 'align="left" style="padding:0 16px 28px 16px;text-align:left;"' : 'align="center" style="padding:0 16px 24px 16px;text-align:center;"'}>
+              ${body.html}
+            </td>`
+              : '<tr><td></td>'
+          }
           </tr>
 
           <tr>
@@ -195,15 +197,15 @@ export function buildStreakUpdateEmailHtml(card: StreakUpdateCard): string {
 
 export function buildStreakUpdateEmailText(card: StreakUpdateCard): string {
   const days = (card.weekDays ?? [])
-    .map((d) => `${d.label}:${d.completed ? 'done' : d.isToday ? 'today' : '-'}`)
+    .map(
+      (d) => `${d.label}:${d.completed ? 'done' : d.isToday ? 'today' : '-'}`,
+    )
     .join(' ');
   const progress =
-    card.weekDays?.length > 0
-      ? ['', 'Your weekly progress', days]
-      : [];
+    card.weekDays?.length > 0 ? ['', 'Your weekly progress', days] : [];
   return [
     card.title,
-    card.body ?? '',
+    emailBodyText(card.body),
     ...progress,
     '',
     card.footer ?? 'Keep your streak alive with a pomodoro!',
