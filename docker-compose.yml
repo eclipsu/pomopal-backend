@@ -30,6 +30,9 @@ services:
       - redisdata:/data
 
   app:
+    # CI builds and pushes this image; the server only pulls it.
+    # `docker compose build app` still works as a manual fallback.
+    image: ${APP_IMAGE:-ghcr.io/eclipsu/pomopal-backend:latest}
     build: .
     container_name: nest_app
     restart: always
