@@ -1,39 +1,123 @@
-name: Deploy to EC2
+name: CI / Deploy to Lightsail
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# Never run two deploys at once; a newer push waits for the current one.
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
+  test:
+    name: Typecheck, test, build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20 # matches the Dockerfile
+          cache: npm
+
+      - run: npm ci
+
+      - name: Typecheck
+        run: npx tsc --noEmit -p tsconfig.json
+
+      - name: Unit tests
+        run: npx jest --ci
+
+      - name: Build
+        run: npm run build
+
   deploy:
+    name: Deploy
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: production
-
+    timeout-minutes: 20
+    env:
+      HOST: ${{ secrets.LIGHTSAIL_HOST }}
+      USER: ${{ secrets.LIGHTSAIL_USER }}
+      DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '~/pomopal-backend' }}
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Setup SSH key
+      - name: Set up SSH
+        env:
+          SSH_KEY: ${{ secrets.LIGHTSAIL_SSH_KEY }}
         run: |
+          if [ -z "$HOST" ] || [ -z "$USER" ] || [ -z "$SSH_KEY" ]; then
+            echo "::error::Set LIGHTSAIL_HOST, LIGHTSAIL_USER and LIGHTSAIL_SSH_KEY in the production environment."
+            exit 1
+          fi
           mkdir -p ~/.ssh
-          echo "${{ secrets.EC2_KEY }}" > ~/.ssh/key.pem
-          chmod 600 ~/.ssh/key.pem
-          ssh-keyscan -H ${{ secrets.EC2_HOST }} >> ~/.ssh/known_hosts
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy.pem
+          chmod 600 ~/.ssh/deploy.pem
+          for i in 1 2 3 4 5; do
+            ssh-keyscan -T 10 -H "$HOST" >> ~/.ssh/known_hosts 2>/dev/null && break
+            echo "ssh-keyscan attempt $i failed, retrying…"; sleep 5
+          done
+          test -s ~/.ssh/known_hosts || { echo "::error::Can't reach $HOST on port 22 (Lightsail firewall?)"; exit 1; }
+          cat >> ~/.ssh/config <<EOF
+          Host lightsail
+            HostName $HOST
+            User $USER
+            IdentityFile ~/.ssh/deploy.pem
+            ServerAliveInterval 30
+          EOF
 
-      - name: Deploy to EC2
+      - name: Pull and rebuild
         run: |
-          ssh -i ~/.ssh/key.pem ${{ secrets.EC2_USER }}@${{ secrets.EC2_HOST }} << 'EOF'
-            cd ~/pomopal-backend
-            git pull origin main
-            docker compose down
-            docker compose up -d --build
+          ssh lightsail "DEPLOY_PATH=$DEPLOY_PATH SHA=${{ github.sha }} bash -s" <<'EOF'
+          set -euo pipefail
+          cd "${DEPLOY_PATH/#\~/$HOME}"
+          echo "→ $(pwd) at $(git rev-parse --short HEAD)"
+
+          # Fail loudly instead of clobbering hand edits made on the server.
+          if ! git diff --quiet || ! git diff --cached --quiet; then
+            echo "::error::Server checkout has local changes:"; git status --short; exit 1
+          fi
+          git fetch --quiet origin main
+          git merge --ff-only "$SHA"
+          echo "→ now at $(git rev-parse --short HEAD)"
+
+          # Rebuild only the API; Postgres, Redis and nginx keep running.
+          docker compose build app
+          docker compose up -d --no-deps app
+          docker image prune -f >/dev/null
+          EOF
+
+      - name: Health check
+        run: |
+          ssh lightsail 'bash -s' <<'EOF'
+          for i in $(seq 1 30); do
+            if out=$(curl -fsS --max-time 5 http://localhost/health 2>/dev/null); then
+              echo "healthy after $((i*3))s: $out"; exit 0
+            fi
+            sleep 3
+          done
+          echo "::error::API did not become healthy within 90s"
+          cd "${DEPLOY_PATH:-$HOME/pomopal-backend}" 2>/dev/null || cd ~/pomopal-backend
+          docker compose ps
+          docker compose logs --tail=80 app
+          exit 1
           EOF
 
       - name: Notify Discord
-        if: success()
+        if: always()
+        env:
+          WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+          STATUS: ${{ job.status }}
+          MSG: ${{ github.event.head_commit.message }}
         run: |
-          curl -H "Content-Type: application/json" \
-          -X POST \
-          -d '{"content":"Pomopal API deployed successfully! 🚀"}' \
-          ${{ secrets.DISCORD_WEBHOOK }}
+          [ -z "$WEBHOOK" ] && exit 0
+          if [ "$STATUS" = "success" ]; then icon="🚀"; text="deployed"; else icon="❌"; text="deploy $STATUS"; fi
+          title=$(printf '%s' "$MSG" | head -1 | cut -c1-120)
+          jq -n --arg c "$icon Pomopal API $text — \`${GITHUB_SHA::7}\` $title
+          $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" '{content:$c}' \
+            | curl -fsS -H "Content-Type: application/json" -d @- "$WEBHOOK" || true
