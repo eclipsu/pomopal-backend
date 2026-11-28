@@ -130,6 +130,15 @@ jobs:
 
           export APP_IMAGE="$IMAGE:$SHA"
           docker compose pull app
+
+          # Tell the status page this restart is planned: it shows maintenance
+          # and doesn't open incidents or count downtime. The key expires on
+          # its own if the deploy dies before clearing it.
+          REDIS_PASSWORD=$(grep -E '^REDIS_PASSWORD=' .env | tail -1 | cut -d= -f2- | sed -e 's/^["'"'"']//' -e 's/["'"'"']$//' || true)
+          docker compose exec -T -e REDISCLI_AUTH="$REDIS_PASSWORD" redis \
+            redis-cli SET status:maintenance "$(date +%s%3N)" EX 900 >/dev/null \
+            || echo "::warning::Couldn't set the status maintenance flag"
+
           # Only the API restarts; Postgres, Redis and nginx keep running.
           docker compose up -d --no-deps app
           # Drop images unused for a week (keeps recent ones for rollback).
@@ -151,6 +160,21 @@ jobs:
           docker compose ps
           docker compose logs --tail=80 app
           exit 1
+          EOF
+
+      - name: End status-page maintenance
+        if: always()
+        run: |
+          ssh lightsail "DEPLOY_PATH=$DEPLOY_PATH bash -s" <<'EOF' || true
+          cd "${DEPLOY_PATH/#\~/$HOME}" 2>/dev/null || exit 0
+          REDIS_PASSWORD=$(grep -E '^REDIS_PASSWORD=' .env | tail -1 | cut -d= -f2- | sed -e 's/^["'"'"']//' -e 's/["'"'"']$//' || true)
+          r() { docker compose exec -T -e REDISCLI_AUTH="$REDIS_PASSWORD" redis redis-cli "$@"; }
+          since=$(r GET status:maintenance)
+          if [ -n "$since" ]; then
+            # Remember the window so the restart gap isn't counted as an outage.
+            r SET status:deploy:last "$since|$(date +%s%3N)" EX 86400 >/dev/null
+            r DEL status:maintenance >/dev/null
+          fi
           EOF
 
       - name: Notify Discord

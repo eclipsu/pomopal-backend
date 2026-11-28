@@ -1,0 +1,59 @@
+name: Uptime check
+
+# The API's own status page can't see itself being down, so check /health
+# from outside. Scheduled runs are best-effort (GitHub may delay them by a few
+# minutes), which is fine for catching real outages, not blips.
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: production
+    env:
+      URL: ${{ vars.HEALTH_URL }}
+    steps:
+      - name: Skip during a deploy
+        id: deploying
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          n=$(gh run list -R "$GITHUB_REPOSITORY" --workflow deploy.yml --status in_progress --json databaseId --jq length)
+          echo "running=$([ "${n:-0}" -gt 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+      - name: Check /health
+        if: steps.deploying.outputs.running != 'true'
+        run: |
+          if [ -z "$URL" ]; then
+            echo "::warning::Set the HEALTH_URL variable (e.g. https://api.example.com/health) in the production environment."
+            exit 0
+          fi
+          # Three tries over ~40s: one slow response isn't an outage.
+          for i in 1 2 3; do
+            if out=$(curl -fsS --max-time 10 "$URL"); then
+              echo "ok: $out"
+              echo "$out" | grep -q '"status":"ok"' && exit 0
+              echo "::warning::API is up but reports: $out"
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "::error::$URL failed 3 times"
+          exit 1
+
+      - name: Notify Discord
+        if: failure()
+        env:
+          WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+        run: |
+          [ -z "$WEBHOOK" ] && exit 0
+          jq -n --arg c "🔴 Pomopal API is unreachable ($URL)
+          $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" '{content:$c}' \
+            | curl -fsS -H "Content-Type: application/json" -d @- "$WEBHOOK" || true
