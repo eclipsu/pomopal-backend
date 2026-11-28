@@ -44,6 +44,13 @@ const ALLOWED_FONTS = new Set([
   'Arial, sans-serif',
   '"Trebuchet MS", sans-serif',
   'Verdana, sans-serif',
+  // Self-hosted timer fonts (frontend app/layout.js).
+  'var(--font-inter), sans-serif',
+  'var(--font-outfit), sans-serif',
+  'var(--font-space-grotesk), sans-serif',
+  'var(--font-sora), sans-serif',
+  'var(--font-jetbrains-mono), monospace',
+  'var(--font-dm-serif), serif',
 ]);
 
 export class SpaceLayoutDto {
