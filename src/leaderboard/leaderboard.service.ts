@@ -19,7 +19,7 @@ const GLOBAL_TOP_N = 5;
 const globalLast7dKey = (asOf: string) => `leaderboard:global:last7d:${asOf}`;
 
 const CACHE_TTL: Record<LeaderboardPeriod, number> = {
-  today: 5 * 60,
+  today: 10 * 60,
   week: 15 * 60,
   alltime: 60 * 60,
 };
