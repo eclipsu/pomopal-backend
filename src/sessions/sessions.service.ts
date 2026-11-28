@@ -17,6 +17,7 @@ import { NotificationStatsService } from 'src/notifications/notification-stats.s
 import { LeaderboardService } from 'src/leaderboard/leaderboard.service';
 import { User } from 'src/entities/user.entity';
 import { normalizeTimezone, toUserDate } from '../common/time';
+import { clientStartedAt } from './client-started-at';
 import {
   hashSessionName,
   normalizeSessionName,
@@ -55,7 +56,7 @@ export class SessionsService {
       session_name_hash: hashSessionName(sessionName),
       planned_duration_minutes: dto.planned_minutes,
       actual_duration_minutes: 0,
-      started_at: new Date(),
+      started_at: clientStartedAt(dto.started_at, dto.planned_minutes),
       completed: false,
       session_context: dto.session_context ?? null,
     });

@@ -54,6 +54,12 @@ export class MailService implements OnModuleInit {
     );
   }
 
+  /** Health probe: opens an SMTP connection and authenticates. */
+  async verify(): Promise<void> {
+    if (!this.isConfigured()) throw new Error('SMTP not configured');
+    await this.transporter.verify();
+  }
+
   /** Which required SMTP env keys are empty (never logs secret values). */
   missingConfigKeys(): string[] {
     return (['SMTP_HOST', 'SMTP_USER', 'SMTP_PASS', 'SMTP_FROM'] as const).filter(

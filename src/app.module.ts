@@ -22,6 +22,7 @@ import { FontsModule } from './fonts/fonts.module';
 import { SpacesModule } from './spaces/spaces.module';
 import { PostsModule } from './posts/posts.module';
 import { QueueModule } from './queue/queue.module';
+import { StatusModule } from './status/status.module';
 import jwtConfig from './auth/config/jwt.config';
 
 @Module({
@@ -48,6 +49,7 @@ import jwtConfig from './auth/config/jwt.config';
     FontsModule,
     SpacesModule,
     PostsModule,
+    StatusModule,
   ],
   controllers: [AppController],
   providers: [AppService],
