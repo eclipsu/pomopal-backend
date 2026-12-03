@@ -14,6 +14,8 @@ export type StreakUpdateCard = {
   body?: string;
   imageUrl?: string;
   imageAlt?: string;
+  /** Rendered width in px; default 200 (mascot-sized). Wider images get rounded corners. */
+  imageWidth?: number;
   ctaLabel?: string;
   ctaUrl?: string;
   weekDays: StreakWeekDay[];
@@ -109,8 +111,8 @@ export function buildStreakUpdateEmailHtml(card: StreakUpdateCard): string {
     ? `<tr>
         <td align="center" style="padding:8px 0 28px 0;">
           <img src="${card.imageUrl}" alt="${escapeHtml(card.imageAlt ?? '')}"
-               width="200" draggable="false"
-               style="display:block;border:0;outline:none;max-width:100%;height:auto;
+               width="${card.imageWidth ?? 200}" draggable="false"
+               style="display:block;border:0;outline:none;max-width:100%;height:auto;${(card.imageWidth ?? 200) > 200 ? 'border-radius:14px;' : ''}
                       -webkit-user-drag:none;user-select:none;-moz-user-select:none;
                       pointer-events:none;">
         </td>

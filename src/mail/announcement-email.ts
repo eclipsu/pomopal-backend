@@ -34,6 +34,7 @@ export interface SendAnnouncementOptions {
   body: string | null;
   imageUrl?: string;
   imageAlt?: string;
+  imageWidth?: number;
   inlineImage?: InlineEmailImage;
   cta?: NotificationCardCta;
   preheader?: string;
@@ -97,6 +98,7 @@ export async function sendAnnouncementEmail(
       body: opts.body ?? undefined,
       imageUrl: resolvedImageUrl,
       imageAlt: opts.imageAlt,
+      imageWidth: opts.imageWidth,
       ctaLabel: opts.cta?.label ?? 'OPEN POMOPAL',
       ctaUrl: opts.cta?.url ?? 'https://pomopal.lol',
       weekDays: opts.weekDays ?? [],
