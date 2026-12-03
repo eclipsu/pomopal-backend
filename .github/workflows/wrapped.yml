@@ -1,0 +1,99 @@
+name: Wrapped pipeline
+
+# Builds every user's year-in-review into user_wrapped (analytics/wrapped).
+# Runs on GitHub's machines, so the app's Docker image doesn't need Python.
+#
+#   Manual:    Actions -> Wrapped pipeline -> Run workflow.
+#   Schedule:  off during the soft launch. To automate, add under `on:`
+#                schedule:
+#                  - cron: "0 14 1 12 *"   # Dec 1: the year so far
+#                  - cron: "0 14 1 1 *"    # Jan 1: the full previous year
+#   Dry run:   sink=json writes nothing; results are kept 1 day as an artifact.
+#
+# Needs repo secrets: DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME (the LIVE Neon database).
+
+on:
+  workflow_dispatch:
+    inputs:
+      year:
+        description: "Year to build (blank = current year; in January, last year)"
+        required: false
+      sink:
+        description: "postgres = write for real · json = dry run"
+        type: choice
+        options: [json, postgres]
+        default: json
+      user:
+        description: "Only this user's email (optional)"
+        required: false
+
+concurrency:
+  group: wrapped-pipeline
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Wrapped
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: analytics/wrapped
+    env:
+      DB_HOST: ${{ secrets.DB_HOST }}
+      DB_PORT: ${{ secrets.DB_PORT }}
+      DB_USER: ${{ secrets.DB_USER }}
+      DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+      DB_NAME: ${{ secrets.DB_NAME }}
+      DB_SSL: "true"
+      # Inputs go through env, never straight into a shell line (avoids injection).
+      IN_YEAR: ${{ inputs.year }}
+      IN_USER: ${{ inputs.user }}
+      SINK: ${{ inputs.sink || 'postgres' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: analytics/wrapped/requirements*.txt
+
+      - name: Install
+        run: pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Test
+        run: python -m pytest -q
+
+      - name: Pick year
+        id: year
+        run: |
+          if [ -n "$IN_YEAR" ]; then
+            case "$IN_YEAR" in (*[!0-9]*|'') echo "year must be digits"; exit 1;; esac
+            Y="$IN_YEAR"
+          elif [ "$(date -u +%m)" = "01" ]; then
+            Y=$(( $(date -u +%Y) - 1 ))   # January run finalizes the year that just ended
+          else
+            Y=$(date -u +%Y)
+          fi
+          echo "year=$Y" >> "$GITHUB_OUTPUT"
+          echo "Building Wrapped $Y -> $SINK"
+
+      - name: Run pipeline
+        env:
+          YEAR: ${{ steps.year.outputs.year }}
+        run: |
+          set -- --year "$YEAR" --sink "$SINK" --out out --env /dev/null
+          if [ -n "$IN_USER" ]; then set -- "$@" --user "$IN_USER"; fi
+          python -m wrapped "$@"
+
+      - name: Keep dry-run output (1 day)
+        if: env.SINK == 'json'
+        uses: actions/upload-artifact@v4
+        with:
+          name: wrapped-${{ steps.year.outputs.year }}-dry-run
+          path: analytics/wrapped/out
+          retention-days: 1

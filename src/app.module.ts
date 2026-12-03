@@ -23,6 +23,7 @@ import { SpacesModule } from './spaces/spaces.module';
 import { PostsModule } from './posts/posts.module';
 import { QueueModule } from './queue/queue.module';
 import { StatusModule } from './status/status.module';
+import { WrappedModule } from './wrapped/wrapped.module';
 import jwtConfig from './auth/config/jwt.config';
 
 @Module({
@@ -50,6 +51,7 @@ import jwtConfig from './auth/config/jwt.config';
     SpacesModule,
     PostsModule,
     StatusModule,
+    WrappedModule,
   ],
   controllers: [AppController],
   providers: [AppService],

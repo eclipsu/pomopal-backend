@@ -21,7 +21,10 @@
     "script:send-announcement": "ts-node -r tsconfig-paths/register scripts/send-announcement.ts",
     "script:preview-notification-card": "ts-node -r tsconfig-paths/register scripts/preview-notification-card.ts",
     "script:preview-streak-update": "ts-node -r tsconfig-paths/register scripts/preview-streak-update.ts",
-    "script:preview-leaderboard": "ts-node -r tsconfig-paths/register scripts/preview-leaderboard.ts"
+    "script:preview-leaderboard": "ts-node -r tsconfig-paths/register scripts/preview-leaderboard.ts",
+    "wrapped:setup": "cd analytics/wrapped && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt -r requirements-dev.txt",
+    "wrapped:run": "cd analytics/wrapped && .venv/bin/python -m wrapped",
+    "wrapped:test": "cd analytics/wrapped && .venv/bin/python -m pytest -q"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1075.0",

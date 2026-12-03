@@ -15,6 +15,7 @@ const RESERVED_USERNAMES = new Set([
   'u',
   'user',
   'users',
+  'wrapped',
   'www',
 ]);
 
