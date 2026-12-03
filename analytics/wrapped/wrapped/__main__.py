@@ -49,7 +49,9 @@ def main(argv: list[str] | None = None) -> int:
                     "the whole cohort is still computed so ranks stay correct")
     ap.add_argument("--users", type=int, default=500, help="synthetic: number of users")
     ap.add_argument("--seed", type=int, default=7, help="synthetic: RNG seed")
-    ap.add_argument("--env", type=Path, default=Path(__file__).resolve().parents[3] / ".env",
+    here = Path(__file__).resolve()
+    default_env = here.parents[3] / ".env" if len(here.parents) > 3 else Path(".env")
+    ap.add_argument("--env", type=Path, default=default_env,
                     help="dotenv file with DB_* vars (default: backend .env)")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args(argv)
