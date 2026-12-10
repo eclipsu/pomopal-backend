@@ -1,3 +1,4 @@
+import { BadgesService } from '../badges/badges.service';
 import {
   BadRequestException,
   ForbiddenException,
@@ -85,6 +86,7 @@ export class SpacesService {
     private readonly privacy: PrivacyService,
     private readonly dailyStats: DailyStatsService,
     private readonly streaks: StreaksService,
+    private readonly badges: BadgesService,
   ) {}
 
   async uploadBackground(file: Express.Multer.File) {
@@ -610,6 +612,7 @@ export class SpacesService {
         ? (owner.all_time_focus_minutes ?? 0)
         : null,
       profile_public: privacy.profile_public,
+      badges: await this.badges.forUser(owner.id).catch(() => []),
       is_owner: Boolean(viewerId && viewerId === owner.id),
       focus_activity,
       streak,
