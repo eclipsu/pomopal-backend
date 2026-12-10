@@ -1,3 +1,4 @@
+import type { ProfileStatus } from '../../user/profile-status';
 import { PresenceStatus } from '../../presence/dto/update-presence.dto';
 import { FriendProfileVisibilityDto } from './friend-profile-visibility.dto';
 
@@ -9,6 +10,8 @@ export class FriendProfileDto {
 
   status?: PresenceStatus;
   custom_status?: string | null;
+  /** Saved profile status (survives disconnects; may expire). */
+  profile_status?: ProfileStatus;
   current_activity?: string | null;
   last_seen_at?: string | null;
 

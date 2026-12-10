@@ -24,6 +24,12 @@ import {
 } from 'src/common/username.util';
 import { StorageService } from 'src/storage/storage.service';
 import { UserExistenceBloomService } from './user-existence-bloom.service';
+import { ImagePipelineService } from 'src/images/image-pipeline.service';
+import {
+  activeStatus,
+  statusExpiry,
+  type StatusDuration,
+} from './profile-status';
 
 function parseAdminEmails(): Set<string> {
   return new Set(
@@ -40,6 +46,7 @@ export class UserService implements OnModuleInit {
     @InjectRepository(User) private userRepo: Repository<User>,
     private readonly storage: StorageService,
     private readonly bloom: UserExistenceBloomService,
+    private readonly images: ImagePipelineService,
   ) {}
 
   async onModuleInit() {
@@ -167,10 +174,23 @@ export class UserService implements OnModuleInit {
 
     const withRole = await this.syncAdminRole(user);
 
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const { password_hash, ...safeUser } = user;
+    const {
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      password_hash,
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      status_text,
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      status_emoji,
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      status_expires_at,
+      ...safeUser
+    } = user;
 
-    return { ...safeUser, role: withRole.role ?? 'user' };
+    return {
+      ...safeUser,
+      status: activeStatus(user),
+      role: withRole.role ?? 'user',
+    };
   }
 
   async findByEmail(email: string): Promise<User | null> {
@@ -228,11 +248,16 @@ export class UserService implements OnModuleInit {
     return this.findOne(id);
   }
 
-  async updateAvatar(userId: string, file: Express.Multer.File) {
+  async updateAvatar(
+    userId: string,
+    file: Express.Multer.File,
+    crop?: { x: number; y: number; w: number; h: number },
+  ) {
     const user = await this.userRepo.findOne({ where: { id: userId } });
     if (!user) throw new NotFoundException('User not found');
 
-    const key = await this.storage.saveUserAvatar(file);
+    const img = await this.images.prepareAvatar(file, userId, crop);
+    const key = await this.storage.putUserAvatar(img);
     const avatarUrl = this.storage.objectPublicUrl(key);
     const previous = user.avatar_url;
 
@@ -242,6 +267,73 @@ export class UserService implements OnModuleInit {
       await this.storage.deleteStoredImage(previous);
     }
 
+    return this.findOne(userId);
+  }
+
+  async updateBackground(userId: string, file: Express.Multer.File) {
+    const user = await this.userRepo.findOne({ where: { id: userId } });
+    if (!user) throw new NotFoundException('User not found');
+
+    const img = await this.images.prepareBanner(file, userId);
+    const key = await this.storage.putProfileBackground(img);
+    const previous = user.background_url;
+    await this.userRepo.update(
+      { id: userId },
+      { background_url: this.storage.objectPublicUrl(key) },
+    );
+    if (previous && this.storage.isManagedProfileBackgroundUrl(previous)) {
+      await this.storage.deleteStoredImage(previous);
+    }
+    return this.findOne(userId);
+  }
+
+  warmImageChecks() {
+    this.images.warm();
+  }
+
+  async removeBackground(userId: string) {
+    const user = await this.userRepo.findOne({ where: { id: userId } });
+    if (!user) throw new NotFoundException('User not found');
+    const previous = user.background_url;
+    await this.userRepo.update({ id: userId }, { background_url: null });
+    if (previous && this.storage.isManagedProfileBackgroundUrl(previous)) {
+      await this.storage.deleteStoredImage(previous);
+    }
+    return this.findOne(userId);
+  }
+
+  async updateBio(userId: string, bio: string | null) {
+    const trimmed = bio?.replace(/\s+\n/g, '\n').trim() || null;
+    const res = await this.userRepo.update({ id: userId }, { bio: trimmed });
+    if (!res.affected) throw new NotFoundException('User not found');
+    return this.findOne(userId);
+  }
+
+  async setStatus(
+    userId: string,
+    text: string,
+    emoji: string | null | undefined,
+    duration: StatusDuration,
+  ) {
+    const clean = text.replace(/\s+/g, ' ').trim();
+    if (!clean) throw new BadRequestException('Status text is required');
+    const res = await this.userRepo.update(
+      { id: userId },
+      {
+        status_text: clean,
+        status_emoji: emoji?.trim() || null,
+        status_expires_at: statusExpiry(duration),
+      },
+    );
+    if (!res.affected) throw new NotFoundException('User not found');
+    return this.findOne(userId);
+  }
+
+  async clearStatus(userId: string) {
+    await this.userRepo.update(
+      { id: userId },
+      { status_text: null, status_emoji: null, status_expires_at: null },
+    );
     return this.findOne(userId);
   }
 
@@ -270,6 +362,8 @@ export class UserService implements OnModuleInit {
       patch.short_break_minutes = dto.short_break_minutes;
     if (dto.long_break_minutes != null)
       patch.long_break_minutes = dto.long_break_minutes;
+    if (dto.long_break_interval != null)
+      patch.long_break_interval = dto.long_break_interval;
 
     if (Object.keys(patch).length) {
       await this.userRepo.update({ id }, patch);

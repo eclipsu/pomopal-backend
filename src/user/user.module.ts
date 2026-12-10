@@ -7,6 +7,7 @@ import { AuthModule } from 'src/auth/auth.module';
 import { StorageModule } from 'src/storage/storage.module';
 import { PresenceModule } from 'src/presence/presence.module';
 import { UserExistenceBloomService } from './user-existence-bloom.service';
+import { ImagesModule } from 'src/images/images.module';
 
 @Module({
   imports: [
@@ -14,6 +15,7 @@ import { UserExistenceBloomService } from './user-existence-bloom.service';
     forwardRef(() => AuthModule),
     StorageModule,
     PresenceModule,
+    ImagesModule,
   ],
   controllers: [UserController],
   providers: [UserService, UserExistenceBloomService],

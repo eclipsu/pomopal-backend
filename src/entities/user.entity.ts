@@ -43,8 +43,31 @@ export class User {
   @Column({ default: 15 })
   long_break_minutes!: number;
 
+  /** Pomodoros completed before a long break instead of a short one. */
+  @Column({ type: 'int', default: 3 })
+  long_break_interval!: number;
+
   @Column({ nullable: true })
   avatar_url?: string;
+
+  /** Short public bio shown on /:username. */
+  @Column({ type: 'varchar', length: 190, nullable: true })
+  bio?: string | null;
+
+  /** Public URL of the profile page background (WebP or animated GIF). */
+  @Column({ type: 'varchar', nullable: true })
+  background_url?: string | null;
+
+  /** Discord-style status. Expired when status_expires_at is in the past. */
+  @Column({ type: 'varchar', length: 64, nullable: true })
+  status_text?: string | null;
+
+  @Column({ type: 'varchar', length: 32, nullable: true })
+  status_emoji?: string | null;
+
+  /** NULL while status_text is set means the status never expires. */
+  @Column({ type: 'timestamptz', nullable: true })
+  status_expires_at?: Date | null;
 
   @Column({ default: 'America/Chicago' })
   time_zone!: string;

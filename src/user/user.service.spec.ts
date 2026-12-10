@@ -4,6 +4,7 @@ import { UserService } from './user.service';
 import { User } from './../entities/user.entity';
 import { StorageService } from '../storage/storage.service';
 import { UserExistenceBloomService } from './user-existence-bloom.service';
+import { ImagePipelineService } from '../images/image-pipeline.service';
 
 describe('UserService', () => {
   let service: UserService;
@@ -25,6 +26,7 @@ describe('UserService', () => {
         },
         { provide: StorageService, useValue: {} },
         { provide: UserExistenceBloomService, useValue: {} },
+        { provide: ImagePipelineService, useValue: {} },
       ],
     }).compile();
 

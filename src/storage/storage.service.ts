@@ -13,6 +13,7 @@ import sharp from 'sharp';
 import { createReadStream, promises as fs } from 'fs';
 import { Readable } from 'stream';
 import { randomUUID } from 'crypto';
+import type { EncodedImage } from '../images/image-encode';
 
 const ALLOWED_MIMES = new Set([
   'image/jpeg',
@@ -50,6 +51,7 @@ const TEMPLATE_PREFIX = 'notification-templates/';
 const BLOG_PREFIX = 'blog/';
 const SPACE_BG_PREFIX = 'spaces/backgrounds/';
 const AVATAR_PREFIX = 'avatars/';
+const PROFILE_BG_PREFIX = 'profiles/backgrounds/';
 const SOUND_BACKGROUND_PREFIX = 'sounds/background/';
 const SOUND_RING_PREFIX = 'sounds/ring/';
 const FONT_PREFIX = 'fonts/';
@@ -62,6 +64,8 @@ const SPACE_BG_KEY_PATTERN =
   /^spaces\/backgrounds\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(webp|gif)$/i;
 const AVATAR_KEY_PATTERN =
   /^avatars\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.webp$/i;
+const PROFILE_BG_KEY_PATTERN =
+  /^profiles\/backgrounds\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(webp|gif)$/i;
 const SOUND_KEY_PATTERN =
   /^sounds\/(background|ring)\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(mp3|m4a|aac|wav|ogg|webm)$/i;
 const FONT_KEY_PATTERN =
@@ -146,6 +150,10 @@ export class StorageService {
 
   isValidAvatarKey(key: string): boolean {
     return AVATAR_KEY_PATTERN.test(key);
+  }
+
+  isValidProfileBackgroundKey(key: string): boolean {
+    return PROFILE_BG_KEY_PATTERN.test(key);
   }
 
   isValidSoundKey(key: string): boolean {
@@ -646,39 +654,46 @@ export class StorageService {
   }
 
   /**
-   * User profile photo — always square WebP for consistent avatars.
-   * Returns the S3 object key (store public URL on the user row).
+   * Store a processed profile photo (see ImagePipelineService). Returns the
+   * S3 key; store its public URL on the user row.
    */
-  async saveUserAvatar(file: Express.Multer.File): Promise<string> {
-    if (!ALLOWED_MIMES.has(file.mimetype)) {
-      throw new BadRequestException('Image must be JPEG, PNG, WebP, or GIF');
-    }
-    if (file.size > MAX_BYTES) {
-      throw new BadRequestException('Image must be 5 MB or smaller');
-    }
-    if (!file.buffer?.length) {
-      throw new BadRequestException('Image upload failed — try again');
-    }
+  async putUserAvatar(img: EncodedImage): Promise<string> {
+    const key = `${AVATAR_PREFIX}${randomUUID()}.${img.ext}`;
+    await this.putImmutableImage(key, img);
+    this.logger.log(`Uploaded avatar to s3://${this.bucket}/${key}`);
+    return key;
+  }
 
-    const key = `${AVATAR_PREFIX}${randomUUID()}.webp`;
-    const body = await sharp(file.buffer)
-      .rotate()
-      .resize(512, 512, { fit: 'cover', position: 'centre' })
-      .webp({ quality: 82 })
-      .toBuffer();
+  /** Store a processed profile banner. Returns the S3 key. */
+  async putProfileBackground(img: EncodedImage): Promise<string> {
+    const key = `${PROFILE_BG_PREFIX}${randomUUID()}.${img.ext}`;
+    await this.putImmutableImage(key, img);
+    this.logger.log(`Uploaded profile background to s3://${this.bucket}/${key}`);
+    return key;
+  }
 
+  /** Keys are random UUIDs and never rewritten, so browsers can cache forever. */
+  private async putImmutableImage(key: string, img: EncodedImage) {
     await this.client.send(
       new PutObjectCommand({
         Bucket: this.bucket,
         Key: key,
-        Body: body,
-        ContentType: 'image/webp',
+        Body: img.body,
+        ContentType: img.contentType,
         CacheControl: 'public, max-age=31536000, immutable',
       }),
     );
+  }
 
-    this.logger.log(`Uploaded avatar to s3://${this.bucket}/${key}`);
-    return key;
+  /** True when the URL points at one of our profile background objects. */
+  isManagedProfileBackgroundUrl(stored: string | null | undefined): boolean {
+    if (!stored) return false;
+    try {
+      const key = new URL(stored).pathname.replace(/^\//, '');
+      return this.isValidProfileBackgroundKey(key);
+    } catch {
+      return this.isValidProfileBackgroundKey(stored);
+    }
   }
 
   /** True when avatar_url points at one of our S3 avatar objects (safe to delete). */
@@ -830,6 +845,7 @@ export class StorageService {
     if (stored.startsWith(BLOG_PREFIX)) return stored;
     if (stored.startsWith(SPACE_BG_PREFIX)) return stored;
     if (stored.startsWith(AVATAR_PREFIX)) return stored;
+    if (stored.startsWith(PROFILE_BG_PREFIX)) return stored;
     if (stored.startsWith('/storage/templates/')) {
       const filename = stored.replace('/storage/templates/', '');
       return `${TEMPLATE_PREFIX}${filename}`;
@@ -850,6 +866,7 @@ export class StorageService {
     if (path.startsWith(BLOG_PREFIX)) return path;
     if (path.startsWith(SPACE_BG_PREFIX)) return path;
     if (path.startsWith(AVATAR_PREFIX)) return path;
+    if (path.startsWith(PROFILE_BG_PREFIX)) return path;
     if (path.startsWith('sounds/')) return path;
     const legacy = path.match(/^storage\/templates\/(.+)$/);
     if (legacy) return `${TEMPLATE_PREFIX}${legacy[1]}`;
