@@ -1,3 +1,4 @@
+import { BadgesModule } from '../badges/badges.module';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { Space, SpaceView } from '../entities/space.entity';
@@ -30,6 +31,7 @@ import { OptionalJwtAuthGuard } from '../auth/guards/optional-jwt/optional-jwt-a
     DailyStatsModule,
     StreaksModule,
     FontsModule,
+    BadgesModule,
   ],
   controllers: [SpacesController],
   providers: [SpacesService, GiphyService, OptionalJwtAuthGuard],

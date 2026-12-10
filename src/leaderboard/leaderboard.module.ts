@@ -1,3 +1,4 @@
+import { BadgesModule } from '../badges/badges.module';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { DailyStat } from 'src/entities/daily-stat.entity';
@@ -15,6 +16,7 @@ import { OptionalJwtAuthGuard } from '../auth/guards/optional-jwt/optional-jwt-a
     TypeOrmModule.forFeature([DailyStat, Friendship, User, UserPrivacy]),
     PresenceModule,
     AuthModule,
+    BadgesModule,
   ],
   providers: [LeaderboardService, OptionalJwtAuthGuard],
   controllers: [LeaderboardController],
