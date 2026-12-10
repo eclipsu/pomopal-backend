@@ -28,4 +28,8 @@ export class UpdatePrivacyDto {
   @IsOptional()
   @IsBoolean()
   profile_public?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  show_status?: boolean;
 }

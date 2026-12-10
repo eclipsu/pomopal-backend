@@ -9,6 +9,7 @@ import {
   Delete,
   UseGuards,
   Patch,
+  Put,
   HttpCode,
   Query,
   UploadedFile,
@@ -25,11 +26,22 @@ import type { AuthRequest } from './interface/auth-request';
 import { TimezoneDto } from './dto/update-timezone.dto';
 import { UpdateUserSettingsDto } from './dto/update-settings.dto';
 import { UpdateUsernameDto } from './dto/update-username.dto';
+import {
+  AvatarCropDto,
+  SetStatusDto,
+  UpdateBioDto,
+} from './dto/update-profile.dto';
+import { MAX_UPLOAD_BYTES } from 'src/images/image-guard';
 
-const avatarUpload = FileInterceptor('image', {
-  storage: memoryStorage(),
-  limits: { fileSize: 5 * 1024 * 1024 },
-});
+// Multer stops reading at 8 MB; everything else (real type, pixel limits,
+// corrupt files, NSFW) is checked in ImagePipelineService.
+const imageUpload = () =>
+  FileInterceptor('image', {
+    storage: memoryStorage(),
+    limits: { fileSize: MAX_UPLOAD_BYTES, files: 1, fields: 8 },
+  });
+const avatarUpload = imageUpload();
+const backgroundUpload = imageUpload();
 
 @Controller('user')
 @UsePipes(
@@ -78,10 +90,66 @@ export class UserController {
   @UseInterceptors(avatarUpload)
   async uploadAvatar(
     @Req() req: AuthRequest,
+    @Body() body: AvatarCropDto,
     @UploadedFile() file?: Express.Multer.File,
   ) {
     if (!file) throw new BadRequestException('Image file is required');
-    return this.userService.updateAvatar(String(req.user.sub), file);
+    const crop =
+      body.crop_x != null &&
+      body.crop_y != null &&
+      body.crop_w != null &&
+      body.crop_h != null
+        ? { x: body.crop_x, y: body.crop_y, w: body.crop_w, h: body.crop_h }
+        : undefined;
+    return this.userService.updateAvatar(String(req.user.sub), file, crop);
+  }
+
+  /** Called when a photo/banner picker opens; loads the NSFW model early. */
+  @UseGuards(JwtAuthGuard)
+  @Post('images/warm')
+  @HttpCode(204)
+  warmImageChecks() {
+    this.userService.warmImageChecks();
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Post('background')
+  @UseInterceptors(backgroundUpload)
+  async uploadBackground(
+    @Req() req: AuthRequest,
+    @UploadedFile() file?: Express.Multer.File,
+  ) {
+    if (!file) throw new BadRequestException('Image file is required');
+    return this.userService.updateBackground(String(req.user.sub), file);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Delete('background')
+  removeBackground(@Req() req: AuthRequest) {
+    return this.userService.removeBackground(String(req.user.sub));
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Patch('bio')
+  updateBio(@Req() req: AuthRequest, @Body() dto: UpdateBioDto) {
+    return this.userService.updateBio(String(req.user.sub), dto.bio);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Put('status')
+  setStatus(@Req() req: AuthRequest, @Body() dto: SetStatusDto) {
+    return this.userService.setStatus(
+      String(req.user.sub),
+      dto.text,
+      dto.emoji,
+      dto.duration,
+    );
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Delete('status')
+  clearStatus(@Req() req: AuthRequest) {
+    return this.userService.clearStatus(String(req.user.sub));
   }
 
   @Get()

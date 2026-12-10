@@ -36,6 +36,7 @@ import {
   sanitizeLayout,
   slugifyTitle,
 } from './dto/space.dto';
+import { activeStatus } from 'src/user/profile-status';
 
 const CACHE_TTL_SEC = 120;
 const FOCUS_ACTIVITY_TTL_SEC = 300; // 5 min
@@ -601,6 +602,9 @@ export class SpacesService {
       name: owner.name,
       username: owner.username,
       avatar_url: owner.avatar_url ?? null,
+      background_url: owner.background_url ?? null,
+      bio: owner.bio ?? null,
+      status: privacy.show_status ? activeStatus(owner) : null,
       created_at: owner.created_at,
       all_time_focus_minutes: privacy.show_total_focus_time
         ? (owner.all_time_focus_minutes ?? 0)

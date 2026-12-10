@@ -28,6 +28,10 @@ export class UserPrivacy {
   @Column({ default: true })
   show_on_leaderboard!: boolean;
 
+  /** Show the custom status (Studying, Locked in…) on profile and to friends. */
+  @Column({ default: true })
+  show_status!: boolean;
+
   /**
    * When false, profile at /:username is friends-only.
    * Spaces still follow each space's own visibility.

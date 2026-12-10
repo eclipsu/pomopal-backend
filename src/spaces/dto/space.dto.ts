@@ -18,12 +18,15 @@ import type {
   SpaceBackgroundFit,
   SpaceBackgroundType,
   SpaceTimerAnchor,
+  SpaceTimerStyle,
   SpaceVisibility,
 } from '../../entities/space.entity';
 import { parseCustomFontId } from '../../fonts/font.util';
 
 const BACKGROUND_TYPES = ['solid', 'image', 'gif'] as const;
 const BACKGROUND_FITS = ['fill', 'fit', 'stretch', 'tile'] as const;
+const TIMER_STYLES = ['digital', 'ring', 'glass', 'clock', 'line'] as const;
+
 const TIMER_ANCHORS = [
   'top-left',
   'top',
@@ -106,6 +109,11 @@ export class SpaceLayoutDto {
 
   @IsIn(TIMER_ANCHORS)
   timerAnchor!: SpaceTimerAnchor;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null && v !== undefined)
+  @IsIn(TIMER_STYLES)
+  timerStyle?: SpaceTimerStyle | null;
 
   @IsNumber()
   @Min(-800)
@@ -276,6 +284,11 @@ export function sanitizeLayout(input: SpaceLayoutDto) {
       1.5,
       Math.max(0.5, Math.round(input.timerScale * 100) / 100),
     ),
+    timerStyle: TIMER_STYLES.includes(
+      input.timerStyle as (typeof TIMER_STYLES)[number],
+    )
+      ? (input.timerStyle as SpaceTimerStyle)
+      : null,
     ringSoundId: input.ringSoundId ?? null,
     focusSoundId: input.focusSoundId ?? null,
   };

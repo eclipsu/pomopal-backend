@@ -30,6 +30,14 @@ export type PomodoroCompletedJob = {
   weekMinutesBefore: number;
 };
 
+export type PauseNudgeJob = {
+  v: 1;
+  userId: string;
+  sessionId: string;
+  /** paused_at (ms) when scheduled; a resume or later pause makes this stale. */
+  pausedAtMs: number;
+};
+
 export type SendEmailJob = {
   v: 1;
   to: string;

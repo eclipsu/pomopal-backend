@@ -23,6 +23,10 @@ import {
   normalizeSessionName,
 } from '../common/session-name.util';
 
+/** Pause nudge fires at a random point in this window, not on the dot. */
+export const PAUSE_NUDGE_MIN_MS = 10 * 60 * 1000;
+export const PAUSE_NUDGE_MAX_MS = 20 * 60 * 1000;
+
 @Injectable()
 export class SessionsService {
   private readonly logger = new Logger(SessionsService.name);
@@ -100,6 +104,7 @@ export class SessionsService {
     const delta = finalMinutes - previouslyAccredited;
 
     session.completed = true;
+    session.paused_at = null;
     session.ended_at = new Date();
     session.actual_duration_minutes = finalMinutes;
 
@@ -217,6 +222,8 @@ export class SessionsService {
 
     session.actual_duration_minutes = newElapsedMinutes;
     session.ended_at = now;
+    // Heartbeats only come from a running timer, so it's not paused anymore.
+    session.paused_at = null;
     await this.sessionRepo.save(session);
 
     if (session.type === SessionType.POMODORO && delta > 0) {
@@ -228,6 +235,58 @@ export class SessionsService {
       );
     }
 
+    return session;
+  }
+
+  /** Timer paused: remember when, and schedule a nudge if it stays paused. */
+  async pause(userId: string, sessionId: string) {
+    const session = await this.ownedOpenSession(userId, sessionId);
+    const pausedAt = new Date();
+    session.paused_at = pausedAt;
+    await this.sessionRepo.save(session);
+
+    let nudgeAt: Date | null = null;
+    if (session.type === SessionType.POMODORO) {
+      const delay =
+        PAUSE_NUDGE_MIN_MS +
+        Math.floor(Math.random() * (PAUSE_NUDGE_MAX_MS - PAUSE_NUDGE_MIN_MS));
+      nudgeAt = new Date(pausedAt.getTime() + delay);
+      try {
+        await this.notificationsService.schedulePauseNudge(
+          { v: 1, userId, sessionId, pausedAtMs: pausedAt.getTime() },
+          delay,
+        );
+      } catch (err) {
+        this.logger.error(
+          `Pause nudge scheduling failed for session ${sessionId}`,
+          err instanceof Error ? err.stack : String(err),
+        );
+        nudgeAt = null;
+      }
+    }
+
+    return { paused_at: pausedAt, nudge_at: nudgeAt };
+  }
+
+  /** Timer resumed: any scheduled nudge sees paused_at changed and skips. */
+  async resume(userId: string, sessionId: string) {
+    const session = await this.ownedOpenSession(userId, sessionId);
+    session.paused_at = null;
+    await this.sessionRepo.save(session);
+    return { paused_at: null };
+  }
+
+  private async ownedOpenSession(userId: string, sessionId: string) {
+    const session = await this.sessionRepo.findOne({
+      where: { id: sessionId },
+      relations: ['user'],
+    });
+    if (!session || session.user.id !== userId) {
+      throw new NotFoundException();
+    }
+    if (session.completed) {
+      throw new BadRequestException('Session already completed');
+    }
     return session;
   }
 

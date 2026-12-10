@@ -16,6 +16,10 @@ export class NotificationPreferences {
   @Column({ default: true })
   streak_nudges!: boolean;
 
+  /** "You paused and never came back" nudges (in-app only). */
+  @Column({ default: true })
+  pause_nudges!: boolean;
+
   @Column({ default: true })
   inactive_reminders!: boolean;
 

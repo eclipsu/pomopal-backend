@@ -26,6 +26,7 @@ import { LeaderboardService } from 'src/leaderboard/leaderboard.service';
 import { PresenceService, PresenceData } from '../presence/presence.service';
 import { Streak } from 'src/entities/streak.entity';
 import { FriendProfileVisibilityDto } from './dto/friend-profile-visibility.dto';
+import { activeStatus } from 'src/user/profile-status';
 
 interface InviteTokenPayload {
   friendship_id: string;
@@ -421,6 +422,7 @@ export class FriendshipService {
       show_streak: privacy?.show_streak ?? true,
       show_total_focus_time: privacy?.show_total_focus_time ?? true,
       show_on_leaderboard: privacy?.show_on_leaderboard ?? true,
+      show_status: privacy?.show_status ?? true,
     };
   }
 
@@ -465,6 +467,18 @@ export class FriendshipService {
     if (presence && visibility.show_online_status) {
       profile.status = presence.status;
       profile.custom_status = presence.custom_status;
+    }
+
+    // Persistent profile status (Studying, Locked in…) unless a live
+    // presence status overrides it.
+    const saved = visibility.show_status ? activeStatus(friend) : null;
+    if (saved) {
+      profile.profile_status = saved;
+      if (!profile.custom_status) {
+        profile.custom_status = saved.emoji
+          ? `${saved.emoji} ${saved.text}`
+          : saved.text;
+      }
     }
 
     if (presence && visibility.show_current_activity && presence.last_seen_at) {

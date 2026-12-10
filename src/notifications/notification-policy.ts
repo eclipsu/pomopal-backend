@@ -3,6 +3,7 @@ import { NotificationType } from '../entities/notification.entity';
 export type PrefKey =
   | 'streak_updates'
   | 'streak_nudges'
+  | 'pause_nudges'
   | 'inactive_reminders'
   | 'product_announcements'
   | 'goal_updates'
@@ -24,6 +25,7 @@ export const NOTIFICATION_POLICY: Record<NotificationType, NotificationPolicy> =
     daily_nudge: { pref: 'streak_nudges', email: true },
     comeback: { pref: 'inactive_reminders', email: true },
     focus_complete: { pref: 'goal_updates', email: false },
+    focus_paused: { pref: 'pause_nudges', email: false },
     daily_goal: { pref: 'goal_updates', email: false },
     focus_milestone: { pref: 'goal_updates', email: true },
     weekly_rank: { pref: 'league_updates', email: true },

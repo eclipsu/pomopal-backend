@@ -5,4 +5,5 @@ export class FriendProfileVisibilityDto {
   show_streak!: boolean;
   show_total_focus_time!: boolean;
   show_on_leaderboard!: boolean;
+  show_status!: boolean;
 }

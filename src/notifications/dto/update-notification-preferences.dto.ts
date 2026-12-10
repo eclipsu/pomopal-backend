@@ -12,6 +12,10 @@ export class UpdateNotificationPreferencesDto {
 
   @IsOptional()
   @IsBoolean()
+  pause_nudges?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
   inactive_reminders?: boolean;
 
   @IsOptional()

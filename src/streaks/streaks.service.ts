@@ -9,10 +9,21 @@ import {
   yesterdayInTz,
   normalizeTimezone,
   streakDateToYmd,
-  daysBetweenYmd,
 } from 'src/common/time';
 import { MailService } from '../mail/mail.service';
-import { STREAK_GRACE_DAYS } from './streak.constants';
+import { StreakPause } from 'src/entities/streak-pause.entity';
+import {
+  applyActivity,
+  checkRepair,
+  FREEZE_EARN_EVERY,
+  isPausedDay,
+  MAX_FREEZES,
+  RepairCheck,
+  StreakPauseRange,
+  streakStatus,
+} from './streak-protection';
+
+const PAUSE_CACHE_MS = 60_000;
 
 export type StreakReviveStatus = 'none' | 'active' | 'at_risk' | 'broken';
 
@@ -29,9 +40,12 @@ export interface StreakReviveEligibility {
 
 @Injectable()
 export class StreaksService {
+  private pauseCache: { at: number; rows: StreakPauseRange[] } | null = null;
+
   constructor(
     @InjectRepository(Streak) private streakRepo: Repository<Streak>,
     @InjectRepository(User) private userRepo: Repository<User>,
+    @InjectRepository(StreakPause) private pauseRepo: Repository<StreakPause>,
     private readonly mailService: MailService,
   ) {}
 
@@ -39,6 +53,32 @@ export class StreaksService {
     return this.streakRepo.findOne({
       where: { user: { id: userId } },
     });
+  }
+
+  /** Admin streak pauses, cached briefly — every streak read needs them. */
+  async pauses(): Promise<StreakPauseRange[]> {
+    if (this.pauseCache && Date.now() - this.pauseCache.at < PAUSE_CACHE_MS) {
+      return this.pauseCache.rows;
+    }
+    const rows = await this.pauseRepo.find({ order: { start_date: 'ASC' } });
+    const ranges = rows.map((r) => ({
+      start_date: String(r.start_date).slice(0, 10),
+      end_date: String(r.end_date).slice(0, 10),
+    }));
+    this.pauseCache = { at: Date.now(), rows: ranges };
+    return ranges;
+  }
+
+  /** Protection-aware status for a stored streak (used by notifications too). */
+  async statusOf(streak: Streak, tz: string, today = todayInTz(tz)) {
+    const lastActive = streakDateToYmd(streak.last_active_date, tz);
+    return streakStatus(
+      streak.current_streak,
+      lastActive,
+      streak.freezes ?? 0,
+      today,
+      await this.pauses(),
+    );
   }
 
   async update(user: User, date: string) {
@@ -52,6 +92,7 @@ export class StreaksService {
         current_streak: 1,
         longest_streak: 1,
         last_active_date: date,
+        freeze_progress: 1,
       });
       return this.streakRepo.save(streak);
     }
@@ -60,20 +101,35 @@ export class StreaksService {
       streak.last_active_date,
       normalizeTimezone(user.time_zone),
     );
-    if (!lastActive || lastActive === date) return streak;
+    if (lastActive && lastActive >= date) return streak;
 
-    const gap = daysBetweenYmd(lastActive, date);
-    if (gap <= 0) return streak;
-
-    // Within grace: continue streak. Beyond grace: reset.
-    if (gap <= STREAK_GRACE_DAYS) streak.current_streak += 1;
-    else streak.current_streak = 1;
-
-    streak.longest_streak = Math.max(
-      streak.longest_streak,
-      streak.current_streak,
+    const result = applyActivity(
+      {
+        current_streak: streak.current_streak,
+        longest_streak: streak.longest_streak,
+        freezes: streak.freezes ?? 0,
+        freeze_progress: streak.freeze_progress ?? 0,
+        last_active_date: lastActive,
+      },
+      date,
+      await this.pauses(),
     );
+
+    streak.current_streak = result.current_streak;
+    streak.longest_streak = result.longest_streak;
+    streak.freezes = result.freezes;
+    streak.freeze_progress = result.freeze_progress;
     streak.last_active_date = date;
+    if (result.frozen.length) {
+      streak.frozen_dates = [
+        ...(streak.frozen_dates ?? []),
+        ...result.frozen,
+      ].slice(-30);
+    }
+    if (result.lost > 0) {
+      streak.lost_streak = result.lost;
+      streak.lost_on = date;
+    }
 
     return this.streakRepo.save(streak);
   }
@@ -84,42 +140,120 @@ export class StreaksService {
       relations: ['user'],
     });
 
-    if (!streak || !streak.last_active_date)
-      return {
-        current_streak: 0,
-        longest_streak: 0,
-        last_active_date: null,
-        grace_days_remaining: 0,
-      };
+    const empty = {
+      current_streak: 0,
+      longest_streak: streak?.longest_streak ?? 0,
+      last_active_date: null,
+      grace_days_remaining: 0,
+      status: 'none' as const,
+      freezes: streak?.freezes ?? 0,
+      max_freezes: MAX_FREEZES,
+      freeze_progress: streak?.freeze_progress ?? 0,
+      freeze_earn_every: FREEZE_EARN_EVERY,
+      freezes_pending: 0,
+      frozen_dates: streak?.frozen_dates ?? [],
+      paused_today: false,
+      repair: null as RepairCheck | null,
+    };
+    if (!streak) return empty;
 
     const tz = normalizeTimezone(streak.user?.time_zone);
     const today = todayInTz(tz);
-    const lastActiveDate = streakDateToYmd(streak.last_active_date, tz);
-    if (!lastActiveDate) {
-      return {
-        current_streak: 0,
-        longest_streak: streak.longest_streak,
-        last_active_date: null,
-        grace_days_remaining: 0,
-      };
-    }
-
-    const gap = daysBetweenYmd(lastActiveDate, today);
-    if (gap >= 0 && gap <= STREAK_GRACE_DAYS) {
-      return {
-        current_streak: streak.current_streak,
-        longest_streak: streak.longest_streak,
-        last_active_date: lastActiveDate,
-        grace_days_remaining: STREAK_GRACE_DAYS - gap,
-      };
-    }
+    const pauses = await this.pauses();
+    const lastActive = streakDateToYmd(streak.last_active_date, tz);
+    const st = streakStatus(
+      streak.current_streak,
+      lastActive,
+      streak.freezes ?? 0,
+      today,
+      pauses,
+    );
+    const repair = checkRepair(
+      this.repairState(streak, lastActive),
+      today,
+      pauses,
+    );
 
     return {
-      current_streak: 0,
-      longest_streak: streak.longest_streak,
-      last_active_date: lastActiveDate,
-      grace_days_remaining: 0,
+      ...empty,
+      current_streak: st.status === 'broken' ? 0 : streak.current_streak,
+      last_active_date: lastActive,
+      grace_days_remaining: st.days_remaining,
+      status: st.status,
+      freezes_pending: st.freezes_pending,
+      paused_today: isPausedDay(today, pauses),
+      repair,
     };
+  }
+
+  /** User-initiated repair (once per REPAIR_COOLDOWN_DAYS). */
+  async repair(userId: string) {
+    const streak = await this.streakRepo.findOne({
+      where: { user: { id: userId } },
+      relations: ['user'],
+    });
+    if (!streak) throw new BadRequestException('No streak to repair');
+
+    const tz = normalizeTimezone(streak.user?.time_zone);
+    const today = todayInTz(tz);
+    const lastActive = streakDateToYmd(streak.last_active_date, tz);
+    const check = checkRepair(
+      this.repairState(streak, lastActive),
+      today,
+      await this.pauses(),
+    );
+    if (!check.repairable) throw new BadRequestException(check.reason);
+
+    if (check.mode === 'lost') {
+      streak.current_streak = check.streak;
+    } else {
+      // Back into at-risk: alive, but needs a session today.
+      streak.last_active_date = yesterdayInTz(tz);
+    }
+    streak.longest_streak = Math.max(
+      streak.longest_streak,
+      streak.current_streak,
+    );
+    streak.lost_streak = 0;
+    streak.lost_on = null;
+    streak.last_repair_on = today;
+    await this.streakRepo.save(streak);
+
+    return this.get(userId);
+  }
+
+  private repairState(streak: Streak, lastActive: string | null) {
+    return {
+      current_streak: streak.current_streak,
+      last_active_date: lastActive,
+      freezes: streak.freezes ?? 0,
+      lost_streak: streak.lost_streak ?? 0,
+      lost_on: streak.lost_on ? String(streak.lost_on).slice(0, 10) : null,
+      last_repair_on: streak.last_repair_on
+        ? String(streak.last_repair_on).slice(0, 10)
+        : null,
+    };
+  }
+
+  listPauses() {
+    return this.pauseRepo.find({ order: { start_date: 'DESC' } });
+  }
+
+  async addPause(start_date: string, end_date: string, reason = '') {
+    if (end_date < start_date) {
+      throw new BadRequestException('end_date must be on or after start_date');
+    }
+    const row = await this.pauseRepo.save(
+      this.pauseRepo.create({ start_date, end_date, reason }),
+    );
+    this.pauseCache = null;
+    return row;
+  }
+
+  async removePause(id: string) {
+    await this.pauseRepo.delete(id);
+    this.pauseCache = null;
+    return { deleted: true };
   }
 
   async getReviveEligibility(userId: string): Promise<StreakReviveEligibility> {
@@ -162,29 +296,35 @@ export class StreaksService {
       };
     }
 
-    const gap = daysBetweenYmd(lastActive, today);
+    const st = streakStatus(
+      streak.current_streak,
+      lastActive,
+      streak.freezes ?? 0,
+      today,
+      await this.pauses(),
+    );
 
-    if (gap === 0) {
+    if (st.status === 'active') {
       return {
         ...base,
         status: 'active',
         eligible: false,
         reason: 'Streak is active — user focused today',
         displayed_streak: streak.current_streak,
-        grace_days_remaining: STREAK_GRACE_DAYS,
+        grace_days_remaining: st.days_remaining,
       };
     }
 
-    if (gap >= 1 && gap <= STREAK_GRACE_DAYS) {
-      const remaining = STREAK_GRACE_DAYS - gap;
+    if (st.status === 'at_risk') {
+      const remaining = st.days_remaining;
       return {
         ...base,
         status: 'at_risk',
         eligible: false,
         reason:
           remaining === 0
-            ? `Streak is at risk — last day of the ${STREAK_GRACE_DAYS}-day grace period`
-            : `Streak is at risk — ${remaining} grace day${remaining === 1 ? '' : 's'} left`,
+            ? 'Streak is at risk — last day before it breaks'
+            : `Streak is at risk — ${remaining} day${remaining === 1 ? '' : 's'} left`,
         displayed_streak: streak.current_streak,
         grace_days_remaining: remaining,
       };
@@ -235,7 +375,9 @@ export class StreaksService {
     return { restored: true, current_streak: streak.current_streak };
   }
 
-  async restoreStreak(email: string): Promise<{ restored: boolean; current_streak: number }> {
+  async restoreStreak(
+    email: string,
+  ): Promise<{ restored: boolean; current_streak: number }> {
     const user = await this.userRepo.findOne({ where: { email } });
     if (!user) throw new BadRequestException('User not found');
 

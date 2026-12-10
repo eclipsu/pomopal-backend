@@ -1,6 +1,12 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { QueryFailedError, Repository, IsNull, Between } from 'typeorm';
+import {
+  QueryFailedError,
+  Repository,
+  IsNull,
+  Between,
+  MoreThan,
+} from 'typeorm';
 import {
   Notification,
   NotificationType,
@@ -17,6 +23,7 @@ import {
   dailyNudgeCopy,
   dedupeKey,
   focusCompleteCopy,
+  focusPausedCopy,
   focusInsightsCopy,
   focusMilestoneCopy,
   globalTopCopy,
@@ -56,7 +63,11 @@ import {
 import { NotificationStatsService } from './notification-stats.service';
 import { NotificationQueueService } from './notification-queue.service';
 import { LeaderboardService } from '../leaderboard/leaderboard.service';
-import type { PomodoroCompletedJob } from './notification-jobs.types';
+import type {
+  PauseNudgeJob,
+  PomodoroCompletedJob,
+} from './notification-jobs.types';
+import { Session, SessionType } from '../entities/sessions.entity';
 import type { PrefKey } from './notification-policy';
 import type { FocusInsights } from './focus-insights';
 
@@ -350,6 +361,58 @@ export class NotificationsService {
       fallback: () => focusCompleteCopy(),
       fallbackImage: IMAGES.yay,
       email,
+    });
+  }
+
+  schedulePauseNudge(job: PauseNudgeJob, delayMs: number): Promise<void> {
+    return this.queue.enqueuePauseNudge(job, delayMs);
+  }
+
+  /** Pause nudges per user per rolling day, so this never turns into spam. */
+  static readonly PAUSE_NUDGE_DAILY_CAP = 3;
+
+  /**
+   * Delayed job from SessionsService.pause: fires only if that exact pause is
+   * still in effect (no resume, no newer pause, not completed).
+   */
+  async handlePauseNudge(job: PauseNudgeJob): Promise<void> {
+    const session = await this.notificationRepo.manager
+      .getRepository(Session)
+      .findOne({ where: { id: job.sessionId }, relations: ['user'] });
+    if (!session || session.user?.id !== job.userId) return;
+    if (session.completed || session.type !== SessionType.POMODORO) return;
+    if (!session.paused_at || session.paused_at.getTime() !== job.pausedAtMs) {
+      return;
+    }
+
+    const sentToday = await this.notificationRepo.count({
+      where: {
+        user_id: job.userId,
+        type: 'focus_paused',
+        created_at: MoreThan(new Date(Date.now() - 24 * 60 * 60 * 1000)),
+      },
+    });
+    if (sentToday >= NotificationsService.PAUSE_NUDGE_DAILY_CAP) return;
+
+    const minutesPaused = Math.max(
+      1,
+      Math.round((Date.now() - job.pausedAtMs) / 60000),
+    );
+    const minutesLeft = Math.max(
+      1,
+      Math.round(
+        session.planned_duration_minutes -
+          (session.actual_duration_minutes ?? 0),
+      ),
+    );
+
+    await this.notifyWithTemplate({
+      userId: job.userId,
+      type: 'focus_paused',
+      context: { minutesPaused, minutesLeft },
+      dedupeKey: dedupeKey('focus_paused', job.userId, job.sessionId),
+      fallback: () => focusPausedCopy(minutesPaused, minutesLeft),
+      fallbackImage: IMAGES.sad,
     });
   }
 

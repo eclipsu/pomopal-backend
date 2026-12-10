@@ -22,4 +22,11 @@ export class UpdateUserSettingsDto {
   @Min(1)
   @Max(120)
   long_break_minutes?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(12)
+  long_break_interval?: number;
 }

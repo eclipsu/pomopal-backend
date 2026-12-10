@@ -17,6 +17,7 @@ export type NotificationType =
   | 'daily_nudge'
   | 'comeback'
   | 'focus_complete'
+  | 'focus_paused'
   | 'daily_goal'
   | 'focus_milestone'
   | 'weekly_rank'
@@ -34,6 +35,7 @@ export const NOTIFICATION_TYPE_VALUES = [
   'daily_nudge',
   'comeback',
   'focus_complete',
+  'focus_paused',
   'daily_goal',
   'focus_milestone',
   'weekly_rank',

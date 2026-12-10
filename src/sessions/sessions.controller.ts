@@ -9,6 +9,7 @@ import {
   Req,
   UseGuards,
   Query,
+  ParseUUIDPipe,
 } from '@nestjs/common';
 import { CreateSessionDto } from './dto/createSessions.dto';
 import { SessionsService } from './sessions.service';
@@ -43,6 +44,16 @@ export class SessionsController {
     @Body('elapsed_seconds') elapsedSeconds?: number,
   ) {
     return this.sessionsService.apply(req.user.sub, id, elapsedSeconds);
+  }
+
+  @Patch(':id/pause')
+  pause(@Req() req: any, @Param('id', ParseUUIDPipe) id: string) {
+    return this.sessionsService.pause(req.user.sub, id);
+  }
+
+  @Patch(':id/resume')
+  resume(@Req() req: any, @Param('id', ParseUUIDPipe) id: string) {
+    return this.sessionsService.resume(req.user.sub, id);
   }
 
   @Patch(':id/complete')
