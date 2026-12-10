@@ -67,6 +67,10 @@ export class Session {
   @Column({ default: false })
   completed: boolean;
 
+  /** Set while the timer is paused; cleared on resume/complete. */
+  @Column({ type: 'timestamptz', nullable: true })
+  paused_at?: Date | null;
+
   @Column({ type: 'jsonb', nullable: true })
   session_context?: SessionContextSnapshot | null;
 

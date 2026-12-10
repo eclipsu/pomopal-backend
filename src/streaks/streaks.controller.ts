@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unsafe-member-access */
 import { StreaksService } from './streaks.service';
-import { Controller, Get, UseGuards, Req } from '@nestjs/common';
+import { Controller, Get, Post, UseGuards, Req } from '@nestjs/common';
 import { JwtAuthGuard } from 'src/auth/guards/jwt-auth/jwt-auth.guard';
 
 @UseGuards(JwtAuthGuard)
@@ -11,5 +11,10 @@ export class StreaksController {
   @Get()
   get(@Req() req: any) {
     return this.streaksService.get(req.user.sub);
+  }
+
+  @Post('repair')
+  repair(@Req() req: any) {
+    return this.streaksService.repair(req.user.sub);
   }
 }

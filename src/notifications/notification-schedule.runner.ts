@@ -18,6 +18,7 @@ import {
   todayInTz,
 } from '../common/time';
 import { STREAK_GRACE_DAYS } from '../streaks/streak.constants';
+import { StreaksService } from '../streaks/streaks.service';
 import type { EvaluateUserJob } from './notification-jobs.types';
 import { computeFocusInsights, INSIGHTS_LOOKBACK_DAYS } from './focus-insights';
 import {
@@ -75,6 +76,7 @@ export class NotificationScheduleRunner {
     private readonly stats: NotificationStatsService,
     private readonly leaderboard: LeaderboardService,
     private readonly engagement: EmailEngagementService,
+    private readonly streaks: StreaksService,
   ) {}
 
   /**
@@ -125,7 +127,9 @@ export class NotificationScheduleRunner {
       }
 
       if (enqueued > 0) {
-        this.logger.log(`scan done: ${enqueued}/${users.length} users had checks`);
+        this.logger.log(
+          `scan done: ${enqueued}/${users.length} users had checks`,
+        );
       }
       return { users: users.length, enqueued };
     } finally {
@@ -152,7 +156,10 @@ export class NotificationScheduleRunner {
     }
     if (open('comeback', SEND_WINDOWS.comeback)) due.add('comeback');
     if (open('winback', SEND_WINDOWS.winback)) due.add('winback');
-    if (weekday === SUNDAY && open('streak_update', SEND_WINDOWS.streak_update)) {
+    if (
+      weekday === SUNDAY &&
+      open('streak_update', SEND_WINDOWS.streak_update)
+    ) {
       due.add('streak_update');
     }
     if (weekday === MONDAY && open('weekly_rank', SEND_WINDOWS.weekly_rank)) {
@@ -246,11 +253,8 @@ export class NotificationScheduleRunner {
     });
     if (!streak || streak.current_streak <= 0) return;
 
-    const lastActive = streakDateToYmd(streak.last_active_date, job.tz);
-    if (!lastActive) return;
-
-    const gap = daysBetweenYmd(lastActive, job.today);
-    if (gap > STREAK_GRACE_DAYS) return;
+    const st = await this.streaks.statusOf(streak, job.tz, job.today);
+    if (st.status !== 'active' && st.status !== 'at_risk') return;
 
     await this.notifications.notifyStreakUpdate(
       job.userId,
@@ -278,15 +282,16 @@ export class NotificationScheduleRunner {
     const lastActive = streakDateToYmd(streak.last_active_date, job.tz);
     if (!lastActive || lastActive === job.today) return;
 
-    const gap = daysBetweenYmd(lastActive, job.today);
-    if (gap < 1 || gap > STREAK_GRACE_DAYS) return;
+    const st = await this.streaks.statusOf(streak, job.tz, job.today);
+    if (st.status !== 'at_risk') return;
+    const gap = st.gap;
 
     const stat = await this.dailyStatRepo.findOne({
       where: { user: { id: job.userId }, date: job.today },
     });
     if (stat && stat.session_count > 0) return;
 
-    const graceDaysRemaining = STREAK_GRACE_DAYS - gap;
+    const graceDaysRemaining = st.days_remaining;
     const isLastChance = graceDaysRemaining === 0;
     if (isLastChance !== lastCall) return;
     await this.notifications.notifyStreakAtRisk(
@@ -327,11 +332,16 @@ export class NotificationScheduleRunner {
       : null;
     if (lastActive === job.today) return;
 
-    await this.notifications.notifyDailyNudge(job.userId, job.today, job.email, {
-      streak: streak?.current_streak ?? 0,
-      completedSessions: completedCount,
-      today: job.today,
-    });
+    await this.notifications.notifyDailyNudge(
+      job.userId,
+      job.today,
+      job.email,
+      {
+        streak: streak?.current_streak ?? 0,
+        completedSessions: completedCount,
+        today: job.today,
+      },
+    );
   }
 
   private async maybeComeback(job: EvaluateUserJob): Promise<void> {

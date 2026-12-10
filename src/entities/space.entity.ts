@@ -18,6 +18,9 @@ export type SpaceBackgroundType = 'solid' | 'image' | 'gif';
 /** How image/GIF backgrounds are painted on the viewport. */
 export type SpaceBackgroundFit = 'fill' | 'fit' | 'stretch' | 'tile';
 
+/** Timer face; null means each viewer keeps their own preference. */
+export type SpaceTimerStyle = 'digital' | 'ring' | 'glass' | 'clock' | 'line';
+
 export type SpaceTimerAnchor =
   | 'top-left'
   | 'top'
@@ -46,6 +49,7 @@ export interface SpaceLayout {
   timerOffsetX: number;
   timerOffsetY: number;
   timerScale: number;
+  timerStyle?: SpaceTimerStyle | null;
   ringSoundId: string | null;
   focusSoundId: string | null;
 }

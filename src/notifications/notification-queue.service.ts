@@ -3,6 +3,7 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import {
   JOB_EVALUATE_USER,
+  JOB_PAUSE_NUDGE,
   JOB_POMODORO_COMPLETED,
   JOB_SEND_EMAIL,
   QUEUE_EMAIL,
@@ -11,6 +12,7 @@ import {
 } from '../queue/queue.constants';
 import type {
   EvaluateUserJob,
+  PauseNudgeJob,
   PomodoroCompletedJob,
   SendEmailJob,
 } from './notification-jobs.types';
@@ -57,6 +59,17 @@ export class NotificationQueueService implements OnModuleInit {
       removeOnFail: 200,
       attempts: 3,
       backoff: { type: 'exponential', delay: 2_000 },
+    });
+  }
+
+  async enqueuePauseNudge(job: PauseNudgeJob, delayMs: number): Promise<void> {
+    await this.eventsQueue.add(JOB_PAUSE_NUDGE, job, {
+      jobId: `pause:${job.sessionId}:${job.pausedAtMs}`,
+      delay: delayMs,
+      removeOnComplete: 100,
+      removeOnFail: 200,
+      attempts: 2,
+      backoff: { type: 'exponential', delay: 5_000 },
     });
   }
 

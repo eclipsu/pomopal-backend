@@ -90,6 +90,24 @@ export function focusCompleteCopy(): { title: string; body: string } {
   };
 }
 
+/** User paused a pomodoro and never came back. */
+export function focusPausedCopy(
+  minutesPaused: number,
+  minutesLeft: number,
+): { title: string; body: string } {
+  return {
+    title: 'You paused…',
+    body: pick([
+      `What happened to locking in bro? 🔒`,
+      `Are you gonna go study or what lmao ffs 💀`,
+      `${minutesPaused} min "break". Sure. ${minutesLeft} min left — finish it. 😤`,
+      `Your pomodoro is sitting there paused. Lonely. Cold. Go back. 🥶`,
+      `Paused ${minutesPaused} min ago. The timer misses you. ⏸️`,
+      `Phone down. Hit play. ${minutesLeft} min and you're free. 📵`,
+    ]),
+  };
+}
+
 export function dailyGoalCopy(
   minutes: number,
   goal: number,

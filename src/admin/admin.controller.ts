@@ -1,15 +1,30 @@
-import { Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 import { AdminGuard } from '../auth/guards/admin/admin.guard';
 import { AdminService } from './admin.service';
 import { TestSendNotificationDto } from './dto/test-send.dto';
 import { ReviveStreakDto } from './dto/revive-streak.dto';
 import { BroadcastAnnouncementDto } from './dto/announcement.dto';
 import { PreviewNotificationDto } from './dto/preview-notification.dto';
+import { CreateStreakPauseDto } from './dto/streak-pause.dto';
+import { StreaksService } from '../streaks/streaks.service';
 
 @Controller('admin')
 @UseGuards(AdminGuard)
 export class AdminController {
-  constructor(private readonly admin: AdminService) {}
+  constructor(
+    private readonly admin: AdminService,
+    private readonly streaks: StreaksService,
+  ) {}
 
   @Get('users')
   listUsers(@Query('q') q?: string, @Query('limit') limit?: string) {
@@ -34,6 +49,22 @@ export class AdminController {
   @Post('revive-streak')
   reviveStreak(@Body() dto: ReviveStreakDto) {
     return this.admin.reviveStreak(dto);
+  }
+
+  /** Date ranges (e.g. outages) that never count against anyone's streak. */
+  @Get('streak-pauses')
+  listStreakPauses() {
+    return this.streaks.listPauses();
+  }
+
+  @Post('streak-pauses')
+  addStreakPause(@Body() dto: CreateStreakPauseDto) {
+    return this.streaks.addPause(dto.start_date, dto.end_date, dto.reason);
+  }
+
+  @Delete('streak-pauses/:id')
+  removeStreakPause(@Param('id', ParseUUIDPipe) id: string) {
+    return this.streaks.removePause(id);
   }
 
   @Post('announcement')
